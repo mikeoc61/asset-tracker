@@ -26,7 +26,7 @@ import tzlocal
 from btc_macro.assets import ASSET_NAMES, asset_label
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, range_start, resolve_date_range
-from btc_macro.transforms import calculate_sma, normalize_prices, prepare_price_data
+from btc_macro.transforms import calculate_sma, normalize_prices, prepare_price_data, weekly_swing_lows
 from btc_macro.yahoo import (
     apply_current_prices,
     download_close_prices,
@@ -87,6 +87,13 @@ def get_yf_data(sel_tickers_key: tuple[str, ...], starting_date: str, ending_dat
     return download_close_prices(
         list(sel_tickers_key), starting_date, ending_date=ending_date,
     )
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_daily_lows(ticker: str, starting_date: str, ending_date: str):
+    return download_close_prices(
+        [ticker], starting_date, ending_date=ending_date, field="Low",
+    )[ticker]
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -195,6 +202,13 @@ with st.sidebar:
         "Show 200-week SMA", value=False, key="show_weekly_sma",
         disabled=view == "Normalized % Change",
         help="Average of the last available close in each of 200 completed Monday–Sunday weeks.",
+    )
+    swing_lows_available = view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1
+    swing_lows_enabled = st.toggle(
+        "Show weekly swing lows", key="show_swing_lows",
+        disabled=not swing_lows_available,
+        help="Available for one ticker in Closing Price mode. Shows up to three weekly lows "
+        "confirmed by two higher weekly lows on each side.",
     )
     if view == "Normalized % Change":
         st.caption("SMAs are available in Closing Price (USD) mode.")
@@ -309,6 +323,19 @@ with status_ph.status("Fetching market data…", expanded=True) as status:
                 f"(fewer than 200 {'weekly' if weekly else 'daily'} closes in fetched history): {', '.join(unavailable)}"
             )
 
+    swing_lows = None
+    if swing_lows_enabled and swing_lows_available:
+        try:
+            daily_lows = get_daily_lows(selected_assets[0], start_key, end_key)
+        except RuntimeError:
+            st.warning("Weekly swing lows are unavailable because daily low prices could not be downloaded.")
+        else:
+            swing_lows = weekly_swing_lows(daily_lows, local_today, chart_data.index.max())
+            if swing_lows.empty:
+                st.caption("No confirmed weekly swing lows are available by the chart’s final date.")
+            else:
+                overlays["swing_lows"] = swing_lows
+
     chart = build_comparison_chart(chart_data, is_norm, days_back, **overlays)
 
 status_ph.empty()   # Clear and completely remove status update box
@@ -321,6 +348,9 @@ if show_sma:
 
 if show_weekly_sma:
     st.caption("Dotted lines show the 200-week SMA, using closes from completed Monday–Sunday weeks.")
+
+if swing_lows is not None and not swing_lows.empty:
+    st.caption("Purple lines mark confirmed weekly swing lows from their confirmation dates.")
 
 if sma_distances:
     st.subheader("Distance from moving averages")

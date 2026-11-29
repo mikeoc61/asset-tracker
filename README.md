@@ -118,6 +118,11 @@ clearing the application cache alone does not necessarily restart the process.
 - **Show 200-week SMA**, directly below the daily toggle, uses the last observed
   close per asset from each of 200 completed Monday–Sunday weeks. Dotted lines
   distinguish the weekly SMA from the dashed daily SMA.
+- **Show weekly swing lows** is available for one ticker in Closing Price mode.
+  It uses the lowest daily low in each completed Monday–Sunday week. A swing low
+  must be strictly below the lows of the two preceding and two following weeks.
+  Up to three recent levels are shown, each starting at confirmation or at the
+  start of the chart if confirmed earlier.
 - The sortable **Distance from moving averages** table in Closing Price mode
   compares the latest plotted value with both SMAs, even with the overlays off.
   Positive percentages indicate prices above the SMA. Blank cells indicate

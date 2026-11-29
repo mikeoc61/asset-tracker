@@ -26,6 +26,27 @@ def calculate_sma(
     return result.ffill()
 
 
+def weekly_swing_lows(
+    daily_lows: pd.Series, today: date, through: pd.Timestamp,
+) -> pd.DataFrame:
+    """Return up to three weekly lows confirmed by the chart's final date."""
+    lows = daily_lows.copy()
+    lows.index = pd.to_datetime(lows.index)
+    weekly = lows.resample("W-SUN").min()
+    weekly = weekly.loc[(weekly.index < pd.Timestamp(today)) & (weekly.index <= through)]
+
+    # Missing weeks stay in the series so they cannot stand in for neighbors.
+    is_swing_low = (
+        weekly.lt(weekly.shift(2))
+        & weekly.lt(weekly.shift(1))
+        & weekly.lt(weekly.shift(-1))
+        & weekly.lt(weekly.shift(-2))
+    )
+    swings = weekly.loc[is_swing_low].tail(3).rename("Value").rename_axis("Week").reset_index()
+    swings["Confirmed"] = swings["Week"] + pd.Timedelta(weeks=2)
+    return swings
+
+
 def prepare_price_data(
     data: Union[pd.DataFrame, pd.Series],
     selected_assets: list[str],

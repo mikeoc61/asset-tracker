@@ -45,6 +45,7 @@ def build_comparison_chart(
     days_back: int,
     sma_data: pd.DataFrame | None = None,
     weekly_sma_data: pd.DataFrame | None = None,
+    swing_lows: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
@@ -171,6 +172,28 @@ def build_comparison_chart(
                 .add_params(hover)
             )
             layers.append(sma_chart)
+    if not is_normalized and prices.shape[1] == 1 and swing_lows is not None and not swing_lows.empty:
+        levels = swing_lows.copy()
+        levels["Start"] = levels["Confirmed"].clip(lower=prices.index.min())
+        levels["End"] = prices.index.max()
+        level_chart = alt.Chart(levels).encode(
+            x=alt.X("Start:T", title="Date"),
+            y=y_axis,
+            tooltip=[
+                alt.Tooltip("Value:Q", title=f"Weekly swing low · {value_title}", format=",.2f"),
+                alt.Tooltip("Week:T", title="Week ending", format="%b %d, %Y"),
+                alt.Tooltip("Confirmed:T", title="Confirmed", format="%b %d, %Y"),
+            ],
+        )
+        # A zero-length rule is invisible if confirmation lands at the chart's endpoint.
+        layers.append(
+            level_chart.mark_rule(color="#b48cf2", strokeDash=[10, 4, 2, 4], clip=True)
+            .encode(x2="End:T")
+        )
+        layers.append(
+            level_chart.transform_filter(alt.datum.Start == alt.datum.End)
+            .mark_point(color="#b48cf2", filled=True, size=45)
+        )
     if is_normalized:
         baseline = (
             alt.Chart(pd.DataFrame({"y": [0]}))

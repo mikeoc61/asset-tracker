@@ -215,6 +215,44 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertFalse(any(layer["mark"].get("strokeDash") == [2, 4] for layer in spec["layer"]))
         self.assertEqual(self.download.call_count, calls)
 
+    def test_weekly_swing_lows_use_intraday_lows_and_start_at_confirmation(self):
+        def history(tickers, starting_date, *, ending_date, field="Close"):
+            if field == "Low":
+                return pd.DataFrame(
+                    {"SPY": [18, 15, 10, 13, 16, 12, 8, 11]},
+                    index=pd.date_range("2024-01-05", periods=8, freq="W-FRI"),
+                )
+            dates = pd.date_range("2024-01-01", ending_date, freq="B")
+            return pd.DataFrame({ticker: 20.0 for ticker in tickers}, index=dates)
+
+        self.download.side_effect = history
+        start, end = pd.Timestamp("2024-01-08").date(), pd.Timestamp("2024-02-23").date()
+        self._choose_custom(start, end, ["SPY"])
+        self.assertTrue(self.app.toggle(key="show_swing_lows").disabled)
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        toggle = self.app.toggle(key="show_swing_lows")
+        self.assertFalse(toggle.disabled)
+        toggle.set_value(True).run()
+        self._assert_no_errors()
+        self.assertEqual(self.download.call_args.kwargs["field"], "Low")
+
+        spec, _ = self._chart_data()
+        rule = spec["layer"][2]
+        self.assertEqual(rule["mark"]["type"], "rule")
+        proto = self.app.get("arrow_vega_lite_chart")[0].proto
+        dataset = next(item for item in proto.datasets if item.name == rule["data"]["name"])
+        levels = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
+        self.assertEqual(levels["Value"].tolist(), [10])
+        self.assertEqual(levels["Week"].tolist(), [pd.Timestamp("2024-01-21")])
+        self.assertEqual(levels["Start"].tolist(), [pd.Timestamp("2024-02-04")])
+        self.assertEqual(levels["End"].tolist(), [pd.Timestamp("2024-02-23")])
+
+        self.app.multiselect[0].set_value(["SPY", "QQQ"]).run()
+        self._assert_no_errors()
+        self.assertTrue(self.app.toggle(key="show_swing_lows").disabled)
+        spec, _ = self._chart_data()
+        self.assertEqual(len(spec["layer"]), 2)
+
     def test_reversed_range_stops_before_download_and_can_be_corrected(self):
         self.app.selectbox[0].select("Custom").run()
         calls = self.download.call_count

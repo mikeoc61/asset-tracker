@@ -29,8 +29,9 @@ def download_close_prices(
     downloader: Optional[Callable] = None,
     *,
     ending_date: Optional[str] = None,
+    field: str = "Close",
 ) -> pd.DataFrame:
-    """Download closing prices with an optional inclusive end date."""
+    """Download a Yahoo price field with an optional inclusive end date."""
     download = downloader or yf.download
     try:
         download_options = {"start": starting_date, "progress": False}
@@ -48,7 +49,7 @@ def download_close_prices(
                 "Try another range; the service may also be temporarily unavailable or rate limited."
             )
 
-        return extract_close_prices(downloaded, tickers)
+        return extract_close_prices(downloaded, tickers, field=field)
     except RuntimeError:
         raise
     except Exception as exc:
@@ -120,22 +121,20 @@ def apply_current_prices(
 def extract_close_prices(
     downloaded: pd.DataFrame,
     tickers: list[str],
+    *,
+    field: str = "Close",
 ) -> pd.DataFrame:
-    """Return closing prices with one consistently named column per ticker."""
-    if isinstance(downloaded.columns, pd.MultiIndex):
-        if "Close" not in downloaded.columns.get_level_values(0):
-            raise ValueError("Yahoo Finance response did not include closing prices.")
-        close = downloaded["Close"]
-    else:
-        if "Close" not in downloaded.columns:
-            raise ValueError("Yahoo Finance response did not include closing prices.")
-        close = downloaded["Close"]
+    """Return one price column per ticker for the requested field."""
+    if field not in downloaded.columns.get_level_values(0):
+        description = "closing prices" if field == "Close" else f"{field.lower()} prices"
+        raise ValueError(f"Yahoo Finance response did not include {description}.")
+    prices = downloaded[field]
 
-    if isinstance(close, pd.Series):
+    if isinstance(prices, pd.Series):
         if len(tickers) != 1:
             raise ValueError("Yahoo Finance returned an unexpected price-data shape.")
-        close = close.to_frame(name=tickers[0])
+        prices = prices.to_frame(name=tickers[0])
 
     # Missing or invalid symbols become all-NaN columns and are handled by the
     # shared preparation step, while valid columns retain the requested order.
-    return close.reindex(columns=tickers)
+    return prices.reindex(columns=tickers)
