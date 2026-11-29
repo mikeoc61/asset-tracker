@@ -4,7 +4,13 @@ from datetime import date
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
-from btc_macro.transforms import calculate_sma, normalize_prices, prepare_price_data, to_chart_frame
+from btc_macro.transforms import (
+    calculate_sma,
+    fibonacci_retracements,
+    normalize_prices,
+    prepare_price_data,
+    to_chart_frame,
+)
 
 
 class MovingAverageTests(unittest.TestCase):
@@ -41,6 +47,26 @@ class MovingAverageTests(unittest.TestCase):
         self.assertEqual(result["BTC"].iloc[-1], 7.0)
         self.assertAlmostEqual(result["SPY"].iloc[-1], 4.995)
         self.assertTrue(result["NEW"].isna().all())
+
+
+class FibonacciRetracementTests(unittest.TestCase):
+    def test_decline_retraces_up_from_low_only_after_confirmation(self):
+        dates = pd.date_range("2024-01-07", periods=9, freq="W-SUN")
+        highs = pd.Series([27, 28, 30, 25, 23, 17, 18, 19, 20], index=dates)
+        lows = pd.Series([21, 22, 24, 18, 14, 10, 12, 13, 14], index=dates)
+
+        self.assertTrue(fibonacci_retracements(lows, highs, date(2024, 3, 10), dates[6]).empty)
+        self.assertTrue(fibonacci_retracements(lows, highs, dates[7].date(), dates[7]).empty)
+        levels = fibonacci_retracements(lows, highs, date(2024, 3, 10), dates[7])
+
+        self.assertEqual(levels["Value"].round(2).tolist(), [17.64, 20.0, 22.36])
+        self.assertEqual(set(levels["HighWeek"]), {dates[2]})
+        self.assertEqual(set(levels["LowWeek"]), {dates[5]})
+        self.assertEqual(set(levels["Confirmed"]), {dates[7]})
+        with_external = fibonacci_retracements(
+            lows, highs, date(2024, 3, 10), dates[7], include_external=True,
+        )
+        self.assertEqual(with_external["Value"].tail(2).round(2).tolist(), [35.44, 42.36])
 
 
 class PreparePriceDataTests(unittest.TestCase):

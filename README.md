@@ -123,6 +123,12 @@ clearing the application cache alone does not necessarily restart the process.
   must be strictly below the lows of the two preceding and two following weeks.
   Up to three recent levels are shown, each starting at confirmation or at the
   start of the chart if confirmed earlier.
+- **Show Fibonacci retracements** adds the 38.2%, 50%, and 61.8% levels to
+  single-ticker Closing Price charts. It measures the move between the latest
+  confirmed weekly pivot and the preceding opposite pivot. Both use the same
+  two-week confirmation rule. Hover over a level to see the anchor dates and prices.
+  **Show external retracements** independently adds the dotted 1.272 and 1.618
+  levels beyond the original swing, using the same anchors.
 - The sortable **Distance from moving averages** table in Closing Price mode
   compares the latest plotted value with both SMAs, even with the overlays off.
   Positive percentages indicate prices above the SMA. Blank cells indicate

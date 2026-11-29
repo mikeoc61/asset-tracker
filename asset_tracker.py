@@ -26,7 +26,13 @@ import tzlocal
 from btc_macro.assets import ASSET_NAMES, asset_label
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, range_start, resolve_date_range
-from btc_macro.transforms import calculate_sma, normalize_prices, prepare_price_data, weekly_swing_lows
+from btc_macro.transforms import (
+    calculate_sma,
+    fibonacci_retracements,
+    normalize_prices,
+    prepare_price_data,
+    weekly_swing_lows,
+)
 from btc_macro.yahoo import (
     apply_current_prices,
     download_close_prices,
@@ -90,9 +96,9 @@ def get_yf_data(sel_tickers_key: tuple[str, ...], starting_date: str, ending_dat
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_daily_lows(ticker: str, starting_date: str, ending_date: str):
+def get_daily_extreme(ticker: str, starting_date: str, ending_date: str, field: str):
     return download_close_prices(
-        [ticker], starting_date, ending_date=ending_date, field="Low",
+        [ticker], starting_date, ending_date=ending_date, field=field,
     )[ticker]
 
 
@@ -203,12 +209,23 @@ with st.sidebar:
         disabled=view == "Normalized % Change",
         help="Average of the last available close in each of 200 completed Monday–Sunday weeks.",
     )
-    swing_lows_available = view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1
+    single_price_chart = view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1
     swing_lows_enabled = st.toggle(
         "Show weekly swing lows", key="show_swing_lows",
-        disabled=not swing_lows_available,
+        disabled=not single_price_chart,
         help="Available for one ticker in Closing Price mode. Shows up to three weekly lows "
         "confirmed by two higher weekly lows on each side.",
+    )
+    fibonacci_enabled = st.toggle(
+        "Show Fibonacci retracements", key="show_fibonacci",
+        disabled=not single_price_chart,
+        help="Available for one ticker in Closing Price mode. Measures the most recent move "
+        "between a confirmed weekly swing high and low.",
+    )
+    external_fibonacci_enabled = st.toggle(
+        "Show external retracements", key="show_external_fibonacci",
+        disabled=not single_price_chart,
+        help="Shows the 1.272 and 1.618 levels beyond the original weekly swing.",
     )
     if view == "Normalized % Change":
         st.caption("SMAs are available in Closing Price (USD) mode.")
@@ -323,18 +340,37 @@ with status_ph.status("Fetching market data…", expanded=True) as status:
                 f"(fewer than 200 {'weekly' if weekly else 'daily'} closes in fetched history): {', '.join(unavailable)}"
             )
 
-    swing_lows = None
-    if swing_lows_enabled and swing_lows_available:
+    daily_lows = None
+    show_fibonacci = fibonacci_enabled or external_fibonacci_enabled
+    if single_price_chart and (swing_lows_enabled or show_fibonacci):
         try:
-            daily_lows = get_daily_lows(selected_assets[0], start_key, end_key)
+            daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low")
         except RuntimeError:
-            st.warning("Weekly swing lows are unavailable because daily low prices could not be downloaded.")
+            st.warning("Daily low prices could not be downloaded for the selected overlays.")
+
+    if daily_lows is not None and swing_lows_enabled:
+        swing_lows = weekly_swing_lows(daily_lows, local_today, chart_data.index.max())
+        if swing_lows.empty:
+            st.caption("No confirmed weekly swing lows are available by the chart’s final date.")
         else:
-            swing_lows = weekly_swing_lows(daily_lows, local_today, chart_data.index.max())
-            if swing_lows.empty:
-                st.caption("No confirmed weekly swing lows are available by the chart’s final date.")
+            overlays["swing_lows"] = swing_lows
+
+    if daily_lows is not None and show_fibonacci:
+        try:
+            daily_highs = get_daily_extreme(selected_assets[0], start_key, end_key, "High")
+        except RuntimeError:
+            st.warning("Daily high prices could not be downloaded for Fibonacci retracements.")
+        else:
+            levels = fibonacci_retracements(
+                daily_lows, daily_highs, local_today, chart_data.index.max(),
+                include_external=external_fibonacci_enabled,
+            )
+            if levels.empty:
+                st.caption("No confirmed weekly high–low swing is available by the chart’s final date.")
             else:
-                overlays["swing_lows"] = swing_lows
+                if not fibonacci_enabled:
+                    levels = levels.loc[levels["Ratio"] > 1]
+                overlays["fibonacci_levels"] = levels
 
     chart = build_comparison_chart(chart_data, is_norm, days_back, **overlays)
 
@@ -349,8 +385,11 @@ if show_sma:
 if show_weekly_sma:
     st.caption("Dotted lines show the 200-week SMA, using closes from completed Monday–Sunday weeks.")
 
-if swing_lows is not None and not swing_lows.empty:
+if "swing_lows" in overlays:
     st.caption("Purple lines mark confirmed weekly swing lows from their confirmation dates.")
+
+if "fibonacci_levels" in overlays:
+    st.caption("Teal lines show retracements of the latest confirmed weekly swing.")
 
 if sma_distances:
     st.subheader("Distance from moving averages")

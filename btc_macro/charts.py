@@ -46,10 +46,12 @@ def build_comparison_chart(
     sma_data: pd.DataFrame | None = None,
     weekly_sma_data: pd.DataFrame | None = None,
     swing_lows: pd.DataFrame | None = None,
+    fibonacci_levels: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
     hover = alt.selection_point(fields=["Asset"], on="mouseover", clear="mouseout")
+    single_price_chart = not is_normalized and prices.shape[1] == 1
 
     y_domain = None
     if is_normalized:
@@ -172,7 +174,7 @@ def build_comparison_chart(
                 .add_params(hover)
             )
             layers.append(sma_chart)
-    if not is_normalized and prices.shape[1] == 1 and swing_lows is not None and not swing_lows.empty:
+    if single_price_chart and swing_lows is not None and not swing_lows.empty:
         levels = swing_lows.copy()
         levels["Start"] = levels["Confirmed"].clip(lower=prices.index.min())
         levels["End"] = prices.index.max()
@@ -194,6 +196,34 @@ def build_comparison_chart(
             level_chart.transform_filter(alt.datum.Start == alt.datum.End)
             .mark_point(color="#b48cf2", filled=True, size=45)
         )
+    if single_price_chart and fibonacci_levels is not None and not fibonacci_levels.empty:
+        levels = fibonacci_levels.copy()
+        levels["Start"] = levels["Confirmed"].clip(lower=prices.index.min())
+        levels["End"] = prices.index.max()
+        levels["RatioLabel"] = levels["Ratio"].map(
+            lambda ratio: f"{ratio:.3f}" if ratio > 1 else f"{ratio:.1%}"
+        )
+        retracements = alt.Chart(levels).encode(
+            y=y_axis,
+            tooltip=[
+                alt.Tooltip("Ratio:Q", title="Retracement", format=".1%"),
+                alt.Tooltip("Value:Q", title=value_title, format=",.2f"),
+                alt.Tooltip("Low:Q", title="Swing low", format=",.2f"),
+                alt.Tooltip("LowWeek:T", title="Low week ending", format="%b %d, %Y"),
+                alt.Tooltip("High:Q", title="Swing high", format=",.2f"),
+                alt.Tooltip("HighWeek:T", title="High week ending", format="%b %d, %Y"),
+                alt.Tooltip("Confirmed:T", title="Confirmed", format="%b %d, %Y"),
+            ],
+        )
+        layers.extend([
+            retracements.mark_rule(color="#38c9b1", clip=True).encode(
+                x=alt.X("Start:T", title="Date"), x2="End:T",
+                strokeDash=alt.condition(alt.datum.Ratio > 1, alt.value([2, 3]), alt.value([7, 3])),
+            ),
+            retracements.mark_text(color="#38c9b1", align="right", dx=-4, dy=-8, clip=True).encode(
+                x=alt.X("End:T", title="Date"), text="RatioLabel:N",
+            ),
+        ])
     if is_normalized:
         baseline = (
             alt.Chart(pd.DataFrame({"y": [0]}))

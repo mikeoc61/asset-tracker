@@ -26,25 +26,70 @@ def calculate_sma(
     return result.ffill()
 
 
+def _weekly_pivots(
+    daily_prices: pd.Series, today: date, through: pd.Timestamp, *, high: bool = False,
+) -> pd.DataFrame:
+    prices = daily_prices.copy()
+    prices.index = pd.to_datetime(prices.index)
+    weekly = prices.resample("W-SUN").agg("max" if high else "min")
+    weekly = weekly.loc[(weekly.index < pd.Timestamp(today)) & (weekly.index <= through)]
+
+    # Missing weeks stay in the series so they cannot stand in for neighbors.
+    more_extreme = weekly.gt if high else weekly.lt
+    is_pivot = (
+        more_extreme(weekly.shift(2))
+        & more_extreme(weekly.shift(1))
+        & more_extreme(weekly.shift(-1))
+        & more_extreme(weekly.shift(-2))
+    )
+    swings = weekly.loc[is_pivot].rename("Value").rename_axis("Week").reset_index()
+    swings["Confirmed"] = swings["Week"] + pd.Timedelta(weeks=2)
+    return swings
+
+
 def weekly_swing_lows(
     daily_lows: pd.Series, today: date, through: pd.Timestamp,
 ) -> pd.DataFrame:
     """Return up to three weekly lows confirmed by the chart's final date."""
-    lows = daily_lows.copy()
-    lows.index = pd.to_datetime(lows.index)
-    weekly = lows.resample("W-SUN").min()
-    weekly = weekly.loc[(weekly.index < pd.Timestamp(today)) & (weekly.index <= through)]
+    return _weekly_pivots(daily_lows, today, through).tail(3).reset_index(drop=True)
 
-    # Missing weeks stay in the series so they cannot stand in for neighbors.
-    is_swing_low = (
-        weekly.lt(weekly.shift(2))
-        & weekly.lt(weekly.shift(1))
-        & weekly.lt(weekly.shift(-1))
-        & weekly.lt(weekly.shift(-2))
-    )
-    swings = weekly.loc[is_swing_low].tail(3).rename("Value").rename_axis("Week").reset_index()
-    swings["Confirmed"] = swings["Week"] + pd.Timedelta(weeks=2)
-    return swings
+
+def fibonacci_retracements(
+    daily_lows: pd.Series, daily_highs: pd.Series, today: date, through: pd.Timestamp,
+    *, include_external: bool = False,
+) -> pd.DataFrame:
+    """Measure the move between the latest confirmed pivot and its preceding opposite."""
+    pivots = pd.concat([
+        _weekly_pivots(daily_lows, today, through).assign(Kind="Low"),
+        _weekly_pivots(daily_highs, today, through, high=True).assign(Kind="High"),
+    ], ignore_index=True)
+    # Weekly extrema cannot establish the order of two pivots in the same week.
+    pivots = pivots.drop_duplicates("Week", keep=False).sort_values("Week")
+    if pivots.empty:
+        return pd.DataFrame()
+
+    end = pivots.iloc[-1]
+    earlier_opposite = pivots.loc[pivots["Kind"] != end["Kind"]]
+    if earlier_opposite.empty:
+        return pd.DataFrame()
+    start = earlier_opposite.iloc[-1]
+    low, high = (start, end) if end["Kind"] == "High" else (end, start)
+    if low["Value"] >= high["Value"]:
+        return pd.DataFrame()
+
+    ratios = [0.382, 0.5, 0.618]
+    if include_external:
+        ratios.extend([1.272, 1.618])
+    ratios = pd.Series(ratios)
+    return pd.DataFrame({
+        "Ratio": ratios,
+        "Value": end["Value"] + ratios * (start["Value"] - end["Value"]),
+        "Low": low["Value"],
+        "LowWeek": low["Week"],
+        "High": high["Value"],
+        "HighWeek": high["Week"],
+        "Confirmed": end["Confirmed"],
+    })
 
 
 def prepare_price_data(

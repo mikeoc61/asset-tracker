@@ -222,13 +222,27 @@ class CustomDateRangeAppTests(unittest.TestCase):
                     {"SPY": [18, 15, 10, 13, 16, 12, 8, 11]},
                     index=pd.date_range("2024-01-05", periods=8, freq="W-FRI"),
                 )
+            if field == "High":
+                return pd.DataFrame(
+                    {"SPY": [20, 20, 20, 25, 30, 22, 22, 21]},
+                    index=pd.date_range("2024-01-05", periods=8, freq="W-FRI"),
+                )
             dates = pd.date_range("2024-01-01", ending_date, freq="B")
             return pd.DataFrame({ticker: 20.0 for ticker in tickers}, index=dates)
+
+        def fibonacci_chart_data():
+            spec, _ = self._chart_data()
+            rule = spec["layer"][-2]
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            dataset = next(item for item in proto.datasets if item.name == rule["data"]["name"])
+            return ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
 
         self.download.side_effect = history
         start, end = pd.Timestamp("2024-01-08").date(), pd.Timestamp("2024-02-23").date()
         self._choose_custom(start, end, ["SPY"])
         self.assertTrue(self.app.toggle(key="show_swing_lows").disabled)
+        self.assertTrue(self.app.toggle(key="show_fibonacci").disabled)
+        self.assertTrue(self.app.toggle(key="show_external_fibonacci").disabled)
         self.app.radio[0].set_value("Closing Price (USD)").run()
         toggle = self.app.toggle(key="show_swing_lows")
         self.assertFalse(toggle.disabled)
@@ -247,9 +261,30 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(levels["Start"].tolist(), [pd.Timestamp("2024-02-04")])
         self.assertEqual(levels["End"].tolist(), [pd.Timestamp("2024-02-23")])
 
+        self.app.toggle(key="show_fibonacci").set_value(True).run()
+        self._assert_no_errors()
+        self.assertEqual(self.download.call_args.kwargs["field"], "High")
+        levels = fibonacci_chart_data()
+        self.assertEqual(levels["Ratio"].tolist(), [0.382, 0.5, 0.618])
+        self.assertEqual(levels["Value"].round(2).tolist(), [22.36, 20.0, 17.64])
+        self.assertEqual(set(levels["Start"]), {pd.Timestamp("2024-02-18")})
+        self.assertEqual(set(levels["LowWeek"]), {pd.Timestamp("2024-01-21")})
+        self.assertEqual(set(levels["HighWeek"]), {pd.Timestamp("2024-02-04")})
+
+        self.app.toggle(key="show_external_fibonacci").set_value(True).run()
+        self._assert_no_errors()
+        self.assertEqual(fibonacci_chart_data()["Ratio"].tolist(), [0.382, 0.5, 0.618, 1.272, 1.618])
+        self.app.toggle(key="show_fibonacci").set_value(False).run()
+        self._assert_no_errors()
+        external = fibonacci_chart_data()
+        self.assertEqual(external["RatioLabel"].tolist(), ["1.272", "1.618"])
+        self.assertEqual(external["Value"].round(2).tolist(), [4.56, -2.36])
+
         self.app.multiselect[0].set_value(["SPY", "QQQ"]).run()
         self._assert_no_errors()
         self.assertTrue(self.app.toggle(key="show_swing_lows").disabled)
+        self.assertTrue(self.app.toggle(key="show_fibonacci").disabled)
+        self.assertTrue(self.app.toggle(key="show_external_fibonacci").disabled)
         spec, _ = self._chart_data()
         self.assertEqual(len(spec["layer"]), 2)
 
