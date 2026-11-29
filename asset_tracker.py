@@ -19,6 +19,7 @@ from functools import partial
 import time
 import re
 
+import pandas as pd
 import streamlit as st
 import tzlocal
 
@@ -235,9 +236,8 @@ with status_ph.status("Fetching market data…", expanded=True) as status:
     # Downloading once also verifies connectivity and identifies missing tickers.
     status.write(f"Downloading price data: {', '.join(selected_assets)}")
     tickers_key = tuple(sorted(selected_assets))
-    # Allow extra history for market closures and gaps in available observations.
-    lookback_days = 5 * 365 if show_weekly_sma else 730 if show_sma else 0
-    fetch_start = start_date - timedelta(days=lookback_days)
+    # Both averages power the Closing Price table, even with overlays disabled.
+    fetch_start = start_date if is_norm else start_date - timedelta(days=5 * 365)
     start_key = fetch_start.isoformat()
     end_key = end_date.isoformat()
 
@@ -283,17 +283,24 @@ with status_ph.status("Fetching market data…", expanded=True) as status:
         chart_data = filtered_data.copy()
 
     overlays = {}
+    sma_distances = {}
     for enabled, weekly, label, key in (
         (show_sma, False, "200-day SMA", "sma_data"),
         (show_weekly_sma, True, "200-week SMA", "weekly_sma_data"),
     ):
-        if not enabled:
+        if is_norm:
             continue
         averages = calculate_sma(data[selected_assets], local_today, weekly=weekly)
         # Include prior averages when the view starts on a holiday or today.
         aligned = averages.reindex(
             averages.index.union(chart_data.index),
         ).ffill().reindex(chart_data.index)
+        latest_average = aligned.iloc[-1]
+        sma_distances[label] = (
+            chart_data.iloc[-1].div(latest_average.where(latest_average.ne(0))) - 1
+        ) * 100
+        if not enabled:
+            continue
         overlays[key] = aligned
         unavailable = aligned.columns[aligned.isna().all()].tolist()
         if unavailable:
@@ -314,6 +321,22 @@ if show_sma:
 
 if show_weekly_sma:
     st.caption("Dotted lines show the 200-week SMA, using closes from completed Monday–Sunday weeks.")
+
+if sma_distances:
+    st.subheader("Distance from moving averages")
+    st.dataframe(
+        pd.DataFrame(sma_distances).rename_axis("Ticker").reset_index(),
+        width="stretch",
+        hide_index=True,
+        column_config={
+            label: st.column_config.NumberColumn(label, format="%+.2f%%")
+            for label in sma_distances
+        },
+    )
+    st.caption(
+        "Uses the latest plotted value in the selected range, including current crypto quotes "
+        "when available. Positive values are above the SMA. Blank cells indicate an unavailable comparison."
+    )
 
 st.caption(f"**Last updated:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
 st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")

@@ -69,6 +69,11 @@ class CustomDateRangeAppTests(unittest.TestCase):
         return spec, ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
 
     def test_historical_range_is_inclusive_in_both_modes_and_skips_current_quotes(self):
+        def history(tickers, starting_date, *, ending_date):
+            first_close = max(starting_date, self.start.isoformat())
+            return self._history(tickers, first_close, ending_date=ending_date)
+
+        self.download.side_effect = history
         self._choose_custom(self.start, self.end, ["SPY", "BTC-USD"])
         self._assert_no_errors()
         self.download.assert_called_with(
@@ -91,6 +96,8 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._assert_no_errors()
         _, data = self._chart_data()
         self.assertEqual(set(data["Value"]), {100.0, 120.0})
+        distances = self.app.dataframe[0].value.set_index("Ticker")
+        self.assertTrue(distances.isna().all().all())
         self.quotes.assert_not_called()
 
     def test_custom_ticker_uses_readable_name_and_retains_lookup_symbol(self):
@@ -133,12 +140,19 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertTrue(self.app.toggle[0].disabled)
         self.assertFalse(self.app.toggle[0].value)
         self.app.radio[0].set_value("Closing Price (USD)").run()
-        _, original = self._chart_data()
+        spec, original = self._chart_data()
+        self.assertEqual(len(spec["layer"]), 2)
+        distances = self.app.dataframe[0].value.set_index("Ticker")
+        for column in ("200-day SMA", "200-week SMA"):
+            self.assertAlmostEqual(distances.at["BTC-USD", column], 899.0)
+            self.assertEqual(distances.at["SPY", column], 0.0)
+        calls = self.download.call_count
         self.app.toggle[0].set_value(True).run()
         self._assert_no_errors()
+        self.assertEqual(self.download.call_count, calls)
         self.assertEqual(
             self.download.call_args.args[1],
-            (self.today - timedelta(days=737)).isoformat(),
+            (self.today - timedelta(days=7 + 5 * 365)).isoformat(),
         )
         spec, prices = self._chart_data()
         pd.testing.assert_frame_equal(prices, original)
@@ -153,6 +167,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
 
         self.app.radio[0].set_value("Normalized % Change").run()
         self._assert_no_errors()
+        self.assertEqual(list(self.app.dataframe), [])
         self.assertTrue(self.app.toggle[0].disabled)
         spec, _ = self._chart_data()
         self.assertFalse(any(layer["mark"].get("strokeDash") == [6, 4] for layer in spec["layer"]))

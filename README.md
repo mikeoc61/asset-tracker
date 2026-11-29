@@ -118,9 +118,13 @@ clearing the application cache alone does not necessarily restart the process.
 - **Show 200-week SMA**, directly below the daily toggle, uses the last observed
   close per asset from each of 200 completed Monday–Sunday weeks. Dotted lines
   distinguish the weekly SMA from the dashed daily SMA.
-- Downloads start two years before the selected range for the daily SMA and five
-  years before it when the weekly SMA is enabled. An asset needs 200 closes at
-  the selected frequency before its SMA appears.
+- The sortable **Distance from moving averages** table in Closing Price mode
+  compares the latest plotted value with both SMAs, even with the overlays off.
+  Positive percentages indicate prices above the SMA. Blank cells indicate
+  insufficient history or a zero average.
+- Closing Price mode downloads five extra years before the selected range for
+  the SMA calculations. An asset needs 200 closes at the selected frequency
+  before its SMA appears.
   Today's unfinished daily bar and current quotes are excluded; the latest
   completed average is carried forward to today and across market holidays.
 - Normalized percentage change is the default chart view.
