@@ -115,8 +115,12 @@ clearing the application cache alone does not necessarily restart the process.
   equities, calendar days for crypto), calculated before filling calendar gaps.
   Enable **Show 200-day SMA** in **Closing Price (USD)** mode; it is disabled in
   normalized mode. Hover highlights an asset's price and SMA together.
-- SMA downloads include two extra years before the selected range. Assets with
-  fewer than 200 closes in that history have no SMA until enough closes exist.
+- **Show 200-week SMA**, directly below the daily toggle, uses the last observed
+  close per asset from each of 200 completed Monday–Sunday weeks. Dotted lines
+  distinguish the weekly SMA from the dashed daily SMA.
+- Downloads start two years before the selected range for the daily SMA and five
+  years before it when the weekly SMA is enabled. An asset needs 200 closes at
+  the selected frequency before its SMA appears.
   Today's unfinished daily bar and current quotes are excluded; the latest
   completed average is carried forward to today and across market holidays.
 - Normalized percentage change is the default chart view.

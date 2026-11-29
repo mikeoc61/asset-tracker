@@ -27,6 +27,21 @@ class MovingAverageTests(unittest.TestCase):
         self.assertEqual(result.loc[saturday, "SPY"], result.loc[saturday - pd.Timedelta(days=1), "SPY"])
         assert_frame_equal(prices, original)
 
+    def test_weekly_sma_uses_each_assets_last_close_in_completed_weeks(self):
+        dates = pd.date_range("2020-01-06", periods=201 * 7)
+        prices = pd.DataFrame({"BTC": dates.dayofweek + 1.0}, index=dates)
+        prices["SPY"] = prices["BTC"].where(dates.dayofweek < 5)
+        prices.loc[dates[4], "SPY"] = float("nan")
+        prices["NEW"] = prices["BTC"].where(dates >= dates[7])
+
+        result = calculate_sma(prices, dates[-1].date(), weekly=True)
+
+        self.assertNotIn(dates[-1], result.index)
+        self.assertTrue(result.iloc[-2].isna().all())
+        self.assertEqual(result["BTC"].iloc[-1], 7.0)
+        self.assertAlmostEqual(result["SPY"].iloc[-1], 4.995)
+        self.assertTrue(result["NEW"].isna().all())
+
 
 class PreparePriceDataTests(unittest.TestCase):
     def test_custom_range_excludes_later_prices_and_normalizes_within_range(self):

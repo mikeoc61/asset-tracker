@@ -44,6 +44,7 @@ def build_comparison_chart(
     is_normalized: bool,
     days_back: int,
     sma_data: pd.DataFrame | None = None,
+    weekly_sma_data: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
@@ -141,12 +142,17 @@ def build_comparison_chart(
     rules = alt.Chart(boundaries).mark_rule(color="gray", strokeDash=[3, 3]).encode(x="Date:T")
 
     layers = [main_chart, rules]
-    if not is_normalized and sma_data is not None:
-        sma_frame = to_chart_frame(sma_data.reindex(index=prices.index, columns=prices.columns))
+    for averages, label, dash in (
+        (sma_data, "200-day SMA", [6, 4]),
+        (weekly_sma_data, "200-week SMA", [2, 4]),
+    ):
+        if is_normalized or averages is None:
+            continue
+        sma_frame = to_chart_frame(averages.reindex(index=prices.index, columns=prices.columns))
         if sma_frame["Value"].notna().any():
             sma_chart = (
                 alt.Chart(sma_frame)
-                .mark_line(strokeDash=[6, 4], point=prices.index.nunique() == 1)
+                .mark_line(strokeDash=dash, point=prices.index.nunique() == 1)
                 .encode(
                     x=alt.X("Date:T", title="Date", scale=x_scale),
                     y=y_axis,
@@ -158,7 +164,7 @@ def build_comparison_chart(
                         alt.Tooltip("Asset:N", title="Ticker"),
                         alt.Tooltip(
                             "Value:Q", format=",.2f",
-                            title="200-day SMA" if "^TNX" in prices.columns else "200-day SMA (USD)",
+                            title=label if "^TNX" in prices.columns else f"{label} (USD)",
                         ),
                     ],
                 )

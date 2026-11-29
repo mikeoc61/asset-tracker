@@ -6,12 +6,18 @@ from typing import Optional, Union
 import pandas as pd
 
 
-def calculate_sma(prices: pd.DataFrame, today: date) -> pd.DataFrame:
-    """Average 200 observed closes per asset, excluding today's unfinished bar."""
+def calculate_sma(
+    prices: pd.DataFrame, today: date, *, weekly: bool = False,
+) -> pd.DataFrame:
+    """Average 200 daily or completed weekly closes per asset."""
     history = prices.copy()
     history.index = pd.to_datetime(history.index)
     history = history.sort_index()
     history = history.loc[history.index < pd.Timestamp(today)]
+    if weekly:
+        # Label each Monday–Sunday week at its end to avoid using its close early.
+        history = history.resample("W-SUN").last()
+        history = history.loc[history.index < pd.Timestamp(today)]
     result = pd.DataFrame(index=history.index, columns=history.columns, dtype=float)
     for asset in history.columns:
         closes = history[asset].dropna()

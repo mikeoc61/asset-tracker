@@ -163,6 +163,43 @@ class CustomDateRangeAppTests(unittest.TestCase):
         spec, _ = self._chart_data()
         self.assertEqual(len(spec["layer"]), 2)
 
+    def test_weekly_sma_toggle_can_run_alone_or_with_daily_sma(self):
+        def history(tickers, starting_date, *, ending_date):
+            dates = pd.date_range(starting_date, ending_date)
+            return pd.DataFrame({ticker: 100.0 for ticker in tickers}, index=dates)
+
+        self.download.side_effect = history
+        st.cache_data.clear()
+        start = self.today - timedelta(days=7)
+        self._choose_custom(start, self.today, ["BTC-USD"])
+        weekly = self.app.toggle(key="show_weekly_sma")
+        self.assertEqual(self.app.toggle[1].label, "Show 200-week SMA")
+        self.assertTrue(weekly.disabled)
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.toggle(key="show_weekly_sma").set_value(True).run()
+        self._assert_no_errors()
+        self.assertEqual(
+            self.download.call_args.args[1], (start - timedelta(days=5 * 365)).isoformat(),
+        )
+        spec, _ = self._chart_data()
+        self.assertEqual(len(spec["layer"]), 3)
+        self.assertEqual(spec["layer"][2]["mark"]["strokeDash"], [2, 4])
+        self.assertEqual(
+            spec["layer"][2]["encoding"]["tooltip"][-1]["title"], "200-week SMA (USD)",
+        )
+
+        self.app.toggle(key="show_sma").set_value(True).run()
+        self._assert_no_errors()
+        spec, _ = self._chart_data()
+        self.assertEqual([layer["mark"]["strokeDash"] for layer in spec["layer"][2:]], [[6, 4], [2, 4]])
+        calls = self.download.call_count
+        self.app.radio[0].set_value("Normalized % Change").run()
+        self._assert_no_errors()
+        self.assertTrue(self.app.toggle(key="show_weekly_sma").disabled)
+        spec, _ = self._chart_data()
+        self.assertFalse(any(layer["mark"].get("strokeDash") == [2, 4] for layer in spec["layer"]))
+        self.assertEqual(self.download.call_count, calls)
+
     def test_reversed_range_stops_before_download_and_can_be_corrected(self):
         self.app.selectbox[0].select("Custom").run()
         calls = self.download.call_count

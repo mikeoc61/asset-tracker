@@ -190,8 +190,13 @@ with st.sidebar:
         disabled=view == "Normalized % Change",
         help="Average of 200 daily closes per asset: trading sessions for equities, calendar days for crypto.",
     )
+    weekly_sma_enabled = st.toggle(
+        "Show 200-week SMA", value=False, key="show_weekly_sma",
+        disabled=view == "Normalized % Change",
+        help="Average of the last available close in each of 200 completed Monday–Sunday weeks.",
+    )
     if view == "Normalized % Change":
-        st.caption("200-day SMA is available in Closing Price (USD) mode.")
+        st.caption("SMAs are available in Closing Price (USD) mode.")
 
 # Create a placeholder slots for progress status updates and chart.
 chart_ph = st.empty()     # chart lives here
@@ -223,14 +228,16 @@ with status_ph.status("Fetching market data…", expanded=True) as status:
     # --- Determine if we're using Narmalized or Price view ---
     is_norm = view == "Normalized % Change"
     show_sma = sma_enabled and not is_norm
+    show_weekly_sma = weekly_sma_enabled and not is_norm
 
     days_back = (end_date - start_date).days
 
     # Downloading once also verifies connectivity and identifies missing tickers.
     status.write(f"Downloading price data: {', '.join(selected_assets)}")
     tickers_key = tuple(sorted(selected_assets))
-    # Two years gives ordinary market calendars ample room for 200 sessions.
-    fetch_start = start_date - timedelta(days=730) if show_sma else start_date
+    # Allow extra history for market closures and gaps in available observations.
+    lookback_days = 5 * 365 if show_weekly_sma else 730 if show_sma else 0
+    fetch_start = start_date - timedelta(days=lookback_days)
     start_key = fetch_start.isoformat()
     end_key = end_date.isoformat()
 
@@ -275,18 +282,27 @@ with status_ph.status("Fetching market data…", expanded=True) as status:
     else:
         chart_data = filtered_data.copy()
 
-    sma_data = None
-    if show_sma:
-        averages = calculate_sma(data[selected_assets], local_today)
+    overlays = {}
+    for enabled, weekly, label, key in (
+        (show_sma, False, "200-day SMA", "sma_data"),
+        (show_weekly_sma, True, "200-week SMA", "weekly_sma_data"),
+    ):
+        if not enabled:
+            continue
+        averages = calculate_sma(data[selected_assets], local_today, weekly=weekly)
         # Include prior averages when the view starts on a holiday or today.
-        sma_data = averages.reindex(
+        aligned = averages.reindex(
             averages.index.union(chart_data.index),
         ).ffill().reindex(chart_data.index)
-        unavailable = sma_data.columns[sma_data.isna().all()].tolist()
+        overlays[key] = aligned
+        unavailable = aligned.columns[aligned.isna().all()].tolist()
         if unavailable:
-            st.caption(f"200-day SMA unavailable (fewer than 200 closes in fetched history): {', '.join(unavailable)}")
+            st.caption(
+                f"{label} unavailable "
+                f"(fewer than 200 {'weekly' if weekly else 'daily'} closes in fetched history): {', '.join(unavailable)}"
+            )
 
-    chart = build_comparison_chart(chart_data, is_norm, days_back, sma_data=sma_data)
+    chart = build_comparison_chart(chart_data, is_norm, days_back, **overlays)
 
 status_ph.empty()   # Clear and completely remove status update box
 
@@ -295,6 +311,9 @@ if "^TNX" in selected_assets:
     st.caption("^TNX tracks the 10-year Treasury yield (%). Its normalized change is a relative change in yield, not a bond investment return.")
 if show_sma:
     st.caption("Dashed lines: 200-day SMA. Uses daily closes before today; current quotes are excluded.")
+
+if show_weekly_sma:
+    st.caption("Dotted lines show the 200-week SMA, using closes from completed Monday–Sunday weeks.")
 
 st.caption(f"**Last updated:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
 st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")
