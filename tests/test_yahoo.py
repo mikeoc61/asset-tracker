@@ -148,19 +148,37 @@ class YahooAccessTests(unittest.TestCase):
         self.assertTrue(ticker_has_recent_data("SPY", valid))
         self.assertFalse(ticker_has_recent_data("SPY", failing))
 
-    def test_current_price_lookup_omits_failures(self):
-        class Quote:
-            def __init__(self, price):
-                self.info = {"regularMarketPrice": price}
+    def test_current_prices_use_each_tickers_latest_bar_on_the_dashboard_date(self):
+        tickers = ["SPY", "BTC-USD", "FDGRX", "GC=F"]
+        response = pd.DataFrame(
+            [
+                [None, 200.0, None, None],
+                [99.0, 190.0, 50.0, None],
+                [101.0, None, None, None],
+                [None, 201.0, None, None],
+                [None, 250.0, None, None],
+            ],
+            columns=pd.MultiIndex.from_product([["Close"], tickers]),
+            index=pd.to_datetime(
+                ["2025-01-02 10:00", "2025-01-02 09:59", "2025-01-02 21:00",
+                 "2025-01-03 01:00", "2025-01-03 10:00"], utc=True,
+            ),
+        )
+        downloader = Mock(return_value=response)
 
-        def factory(ticker):
-            if ticker == "ETH-USD":
-                raise ConnectionError("offline")
-            return Quote(123.45)
+        result = fetch_current_prices(tickers, date(2025, 1, 2), "Pacific/Honolulu", downloader)
 
-        result = fetch_current_prices(["BTC-USD", "ETH-USD"], factory)
+        self.assertEqual(result, {"SPY": 101.0, "BTC-USD": 201.0})
+        downloader.assert_called_once_with(
+            tickers, period="1d", interval="1m", ignore_tz=False, progress=False,
+        )
 
-        self.assertEqual(result, {"BTC-USD": 123.45})
+    def test_current_prices_omit_failed_downloads(self):
+        result = fetch_current_prices(
+            ["SPY"], date(2025, 1, 2), "UTC", Mock(side_effect=ConnectionError("offline")),
+        )
+
+        self.assertEqual(result, {})
 
 
 class ApplyCurrentPricesTests(unittest.TestCase):

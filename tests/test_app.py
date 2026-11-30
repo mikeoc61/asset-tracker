@@ -69,6 +69,8 @@ class CustomDateRangeAppTests(unittest.TestCase):
         return spec, ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
 
     def test_historical_range_is_inclusive_in_both_modes_and_skips_current_quotes(self):
+        self.quotes.reset_mock()
+
         def history(tickers, starting_date, *, ending_date):
             first_close = max(starting_date, self.start.isoformat())
             return self._history(tickers, first_close, ending_date=ending_date)
@@ -305,14 +307,31 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._assert_no_errors()
         self.assertEqual(len(self.app.get("arrow_vega_lite_chart")), 1)
 
-    def test_range_ending_today_keeps_current_crypto_quotes(self):
-        self._choose_custom(self.start, self.today, ["SPY", "BTC-USD"])
+    def test_range_ending_today_applies_available_intraday_prices_to_all_asset_types(self):
+        self.quotes.reset_mock()
+        self.quotes.return_value = {"SPY": 130.0, "BTC-USD": 999.0}
+        self._choose_custom(self.start, self.today, ["SPY", "BTC-USD", "FDGRX"])
         self._assert_no_errors()
-        self.quotes.assert_called_once_with(["BTC-USD"])
+        self.quotes.assert_called_once_with(
+            ["BTC-USD", "FDGRX", "SPY"], self.today, str(tzlocal.get_localzone()),
+        )
         _, data = self._chart_data()
-        crypto = data[data["Asset"] == "BTC-USD"]
-        self.assertAlmostEqual(crypto["Value"].iloc[-1], 899.0)
-        self.assertEqual(pd.to_datetime(crypto["Date"]).iloc[-1].date(), self.today)
+        latest = data.groupby("Asset").last()
+        for ticker, value in {"BTC-USD": 899.0, "SPY": 30.0, "FDGRX": 20.0}.items():
+            self.assertAlmostEqual(latest.at[ticker, "Value"], value)
+            self.assertEqual(pd.Timestamp(latest.at[ticker, "Date"]).date(), self.today)
+
+    def test_today_only_can_plot_an_intraday_price_before_a_daily_bar_arrives(self):
+        self.app.selectbox[0].select("Custom").run()
+        self.download.side_effect = RuntimeError("Daily bar unavailable")
+        self.quotes.return_value = {"SPY": 130.0}
+        self._choose_custom(self.today, self.today, ["SPY"])
+
+        self._assert_no_errors()
+        _, data = self._chart_data()
+        self.assertEqual(data["Asset"].tolist(), ["SPY"])
+        self.assertEqual(data["Value"].tolist(), [0.0])
+        self.assertEqual(pd.Timestamp(data["Date"].iloc[0]).date(), self.today)
 
     def test_switching_back_to_a_preset_restores_today_end(self):
         self._choose_custom(self.start, self.end)
@@ -337,6 +356,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
 
     def test_no_data_error_does_not_add_quotes_or_render_a_chart(self):
         self.app.selectbox[0].select("Custom").run()
+        self.quotes.reset_mock()
         self.download.side_effect = RuntimeError("Yahoo Finance returned no data for the selected range.")
         self.app.date_input(key="custom_start").set_value(self.start)
         self.app.date_input(key="custom_end").set_value(self.end)

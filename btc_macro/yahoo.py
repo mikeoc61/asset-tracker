@@ -3,10 +3,20 @@
 import contextlib
 import io
 from datetime import date, timedelta
+from threading import Lock
 from typing import Callable, Optional
 
 import pandas as pd
 import yfinance as yf
+
+
+# yfinance 0.2.61 shares download state across threads.
+_download_lock = Lock()
+
+
+def _download_quietly(download: Callable, tickers: str | list[str], **options) -> pd.DataFrame:
+    with _download_lock, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return download(tickers, progress=False, **options)
 
 
 def ticker_has_recent_data(
@@ -16,8 +26,7 @@ def ticker_has_recent_data(
     """Return whether Yahoo Finance has recent data for a ticker symbol."""
     download = downloader or yf.download
     try:
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            data = download(symbol, period="5d", progress=False)
+        data = _download_quietly(download, symbol, period="5d")
         return not data.empty
     except Exception:
         return False
@@ -34,14 +43,13 @@ def download_close_prices(
     """Download a Yahoo price field with an optional inclusive end date."""
     download = downloader or yf.download
     try:
-        download_options = {"start": starting_date, "progress": False}
+        download_options = {"start": starting_date}
         if ending_date is not None:
             # Yahoo's end parameter is exclusive; dashboard dates are inclusive.
             download_options["end"] = (
                 date.fromisoformat(ending_date) + timedelta(days=1)
             ).isoformat()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            downloaded = download(tickers, **download_options)
+        downloaded = _download_quietly(download, tickers, **download_options)
 
         if downloaded.empty:
             raise RuntimeError(
@@ -72,21 +80,25 @@ def fetch_asset_name(symbol: str, ticker_factory: Optional[Callable] = None) -> 
 
 def fetch_current_prices(
     tickers: list[str],
-    ticker_factory: Optional[Callable] = None,
+    as_of: date,
+    timezone: str,
+    downloader: Optional[Callable] = None,
 ) -> dict[str, float]:
-    """Fetch current prices, omitting tickers whose lookup fails."""
-    factory = ticker_factory or yf.Ticker
-    prices = {}
-
-    for ticker in tickers:
-        try:
-            price = factory(ticker).info.get("regularMarketPrice")
-            if pd.notna(price):
-                prices[ticker] = float(price)
-        except Exception:
-            continue
-
-    return prices
+    """Return each ticker's latest minute price from the dashboard's date."""
+    download = downloader or yf.download
+    try:
+        downloaded = _download_quietly(
+            download, tickers, period="1d", interval="1m", ignore_tz=False,
+        )
+        if downloaded.empty:
+            return {}
+        prices = extract_close_prices(downloaded, tickers).sort_index()
+        today = prices.loc[prices.index.tz_convert(timezone).date == as_of]
+        if today.empty:
+            return {}
+        return today.ffill().iloc[-1].dropna().to_dict()
+    except Exception:
+        return {}
 
 
 def apply_current_prices(
@@ -102,15 +114,13 @@ def apply_current_prices(
         if ticker in result.columns and pd.notna(value)
     }
 
-    if result.empty or not applicable:
+    if not applicable:
         return result
 
-    if result.index[-1].date() < as_of:
-        target_index = pd.Timestamp(as_of)
+    target_index = pd.Timestamp(as_of)
+    if target_index not in result.index:
         new_row = pd.DataFrame(index=[target_index], columns=result.columns, dtype="float64")
-        result = pd.concat([result, new_row])
-    else:
-        target_index = result.index[-1]
+        result = pd.concat([result, new_row]).sort_index()
 
     for ticker, value in applicable.items():
         result.at[target_index, ticker] = value

@@ -28,7 +28,7 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   Fidelity Semis (FSELX), and 10Y T-Note Yld (^TNX).
 - Choose preset ranges from one week through five years, or custom start/end dates.
 - Display mixed equity and cryptocurrency calendars on one chart.
-- Patch the latest available crypto quotes into the current-day view.
+- Refresh today's chart point every minute using the latest available intraday prices.
 - Highlight individual series and sort the closing-price legend by latest value.
 - Read ticker and return labels at line endpoints in normalized mode.
 - Cache historical downloads, ticker validation, and current quotes.
@@ -148,11 +148,13 @@ clearing the application cache alone does not necessarily restart the process.
   end dates, and click **Apply dates**. Both dates are included; future dates and
   reversed ranges are not allowed. A single-day range displays points. Applied
   custom dates are remembered while switching presets within the same session.
-- Historical ranges ending before today use closing-price history only; current
-  crypto quotes are added only when the selected range ends today.
+- Historical ranges ending before today use daily closing prices. Ranges ending
+  today refresh automatically while open and use the latest Yahoo Finance
+  1-minute bar from the dashboard's current date for each ticker when available.
+  Exchange delays still apply. Tickers without a current-day intraday bar use
+  the available daily data.
 - Dates use the runtime machine's timezone (shown beneath the chart), which may
   differ between local and hosted deployments.
-- Current crypto-price lookup failures are non-fatal; historical data still renders.
 - Market data is provided for informational and visualization purposes.
 
 ## License

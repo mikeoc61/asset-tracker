@@ -102,10 +102,10 @@ def get_daily_extreme(ticker: str, starting_date: str, ending_date: str, field: 
     )[ticker]
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def get_current_prices(tickers_key: tuple[str, ...]) -> dict[str, float]:
-    """Return briefly cached current prices for 24/7 assets."""
-    return fetch_current_prices(list(tickers_key))
+@st.cache_data(ttl=55, show_spinner=False)
+def get_current_prices(tickers_key: tuple[str, ...], as_of: date, timezone: str) -> dict[str, float]:
+    """Share recent intraday prices across sessions with the same tickers."""
+    return fetch_current_prices(list(tickers_key), as_of, timezone)
 
 # Allow common Yahoo formats: BRK.B, BTC-USD, GC=F, ^GSPC, DX-Y.NYB, etc.
 _TICKER_RE = re.compile(r"^[A-Z0-9.\-=\^]+$")
@@ -230,16 +230,12 @@ with st.sidebar:
     if view == "Normalized % Change":
         st.caption("SMAs are available in Closing Price (USD) mode.")
 
-# Create a placeholder slots for progress status updates and chart.
-chart_ph = st.empty()     # chart lives here
-status_ph = st.empty()    # status lives here
-
 try:
     start_date, end_date = resolve_date_range(
         selected_range, local_today, custom_start, custom_end,
     )
 except ValueError as e:
-    chart_ph.warning(str(e))
+    st.warning(str(e))
     st.stop()
 
 if custom_submitted:
@@ -249,163 +245,182 @@ if custom_submitted:
 # If for some reason user hasn't selected any tickers, warn and stop
 selected_assets = st.session_state.get("selected_assets", [])
 if not selected_assets:
-    chart_ph.warning("No assets selected. Choose one or more tickers in the sidebar.")
+    st.warning("No assets selected. Choose one or more tickers in the sidebar.")
     st.stop()
 
-# This main section does the real work while updating the user on progress
-with status_ph.status("Fetching market data…", expanded=True) as status:
-    # --- Make sure we have the latest list of tickers ---
-    selected_assets = st.session_state.selected_assets.copy()
 
-    # --- Determine if we're using Narmalized or Price view ---
-    is_norm = view == "Normalized % Change"
-    show_sma = sma_enabled and not is_norm
-    show_weekly_sma = weekly_sma_enabled and not is_norm
+@st.fragment(run_every="60s" if end_date == local_today else None)
+def render_comparison():
+    if end_date == local_today and datetime.now(local_tz).date() != local_today:
+        st.rerun()
 
-    days_back = (end_date - start_date).days
+    chart_ph = st.empty()
+    status_ph = st.empty()
 
-    # Downloading once also verifies connectivity and identifies missing tickers.
-    status.write(f"Downloading price data: {', '.join(selected_assets)}")
-    tickers_key = tuple(sorted(selected_assets))
-    # Both averages power the Closing Price table, even with overlays disabled.
-    fetch_start = start_date if is_norm else start_date - timedelta(days=5 * 365)
-    start_key = fetch_start.isoformat()
-    end_key = end_date.isoformat()
+    with status_ph.status("Fetching market data…", expanded=True) as status:
+        selected_assets = st.session_state.selected_assets.copy()
+        is_norm = view == "Normalized % Change"
+        show_sma = sma_enabled and not is_norm
+        show_weekly_sma = weekly_sma_enabled and not is_norm
 
-    try:
-        data = get_yf_data(tickers_key, start_key, end_key)
-    except RuntimeError as e:
-        st.error(f"Download failed: {e}")
-        st.stop()
+        days_back = (end_date - start_date).days
 
-    # Align downloaded observations and remove assets with no usable data.
-    filtered_data, all_nan_assets = prepare_price_data(
-        data.loc[data.index >= start_date.isoformat()],
-        selected_assets,
-        start_date,
-        end_date,
-    )
-    if all_nan_assets:
-        st.warning(
-            f"Removed asset(s) with no data in selected range: {', '.join(all_nan_assets)}"
+        # Downloading once also verifies connectivity and identifies missing tickers.
+        status.write(f"Downloading price data: {', '.join(selected_assets)}")
+        tickers_key = tuple(sorted(selected_assets))
+        # Both averages power the Closing Price table, even with overlays disabled.
+        fetch_start = start_date if is_norm else start_date - timedelta(days=5 * 365)
+        start_key = fetch_start.isoformat()
+        end_key = end_date.isoformat()
+
+        download_error = None
+        try:
+            data = get_yf_data(tickers_key, start_key, end_key)
+        except RuntimeError as e:
+            if start_date != local_today:
+                st.error(f"Download failed: {e}")
+                st.stop()
+            download_error = e
+            data = pd.DataFrame(index=pd.DatetimeIndex([]), columns=selected_assets, dtype=float)
+
+        # Align downloaded observations and remove assets with no usable data.
+        filtered_data, all_nan_assets = prepare_price_data(
+            data.loc[data.index >= start_date.isoformat()],
+            selected_assets,
+            start_date,
+            end_date,
         )
+        if end_date == local_today:
+            current_prices = get_current_prices(tickers_key, local_today, str(local_tz))
+            if current_prices:
+                filtered_data = apply_current_prices(
+                    filtered_data.reindex(columns=selected_assets), current_prices, local_today,
+                ).dropna(axis="columns", how="all")
+                all_nan_assets = [ticker for ticker in selected_assets if ticker not in filtered_data]
 
-    # Final guard: stop if nothing remains
-    if filtered_data.empty:
-        st.error("No valid price data available for the selected assets and date range.")
-        st.stop()
+        if filtered_data.empty and download_error is not None:
+            st.error(f"Download failed: {download_error}")
+            st.stop()
 
-    # --- Looks like we're good to proceed so sync selected_assets with filtered data ---
-    selected_assets = filtered_data.columns.tolist()
+        if all_nan_assets:
+            st.warning(
+                f"Removed asset(s) with no data in selected range: {', '.join(all_nan_assets)}"
+            )
 
-    # Only a range ending today may include current crypto quotes.
-    crypto_assets = tuple(ticker for ticker in selected_assets if "-USD" in ticker)
-    if end_date == local_today and crypto_assets:
-        filtered_data = apply_current_prices(
-            filtered_data,
-            get_current_prices(crypto_assets),
-            local_today,
-        )
+        # Final guard: stop if nothing remains
+        if filtered_data.empty:
+            st.error("No valid price data available for the selected assets and date range.")
+            st.stop()
 
-    # --- Normalize Data if User Specified, otherwise graph actual asset price ---
-    if is_norm:
-        chart_data = normalize_prices(filtered_data)
-    else:
-        chart_data = filtered_data.copy()
+        selected_assets = filtered_data.columns.tolist()
 
-    overlays = {}
-    sma_distances = {}
-    for enabled, weekly, label, key in (
-        (show_sma, False, "200-day SMA", "sma_data"),
-        (show_weekly_sma, True, "200-week SMA", "weekly_sma_data"),
-    ):
         if is_norm:
-            continue
-        averages = calculate_sma(data[selected_assets], local_today, weekly=weekly)
-        # Include prior averages when the view starts on a holiday or today.
-        aligned = averages.reindex(
-            averages.index.union(chart_data.index),
-        ).ffill().reindex(chart_data.index)
-        latest_average = aligned.iloc[-1]
-        sma_distances[label] = (
-            chart_data.iloc[-1].div(latest_average.where(latest_average.ne(0))) - 1
-        ) * 100
-        if not enabled:
-            continue
-        overlays[key] = aligned
-        unavailable = aligned.columns[aligned.isna().all()].tolist()
-        if unavailable:
-            st.caption(
-                f"{label} unavailable "
-                f"(fewer than 200 {'weekly' if weekly else 'daily'} closes in fetched history): {', '.join(unavailable)}"
-            )
-
-    daily_lows = None
-    show_fibonacci = fibonacci_enabled or external_fibonacci_enabled
-    if single_price_chart and (swing_lows_enabled or show_fibonacci):
-        try:
-            daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low")
-        except RuntimeError:
-            st.warning("Daily low prices could not be downloaded for the selected overlays.")
-
-    if daily_lows is not None and swing_lows_enabled:
-        swing_lows = weekly_swing_lows(daily_lows, local_today, chart_data.index.max())
-        if swing_lows.empty:
-            st.caption("No confirmed weekly swing lows are available by the chart’s final date.")
+            chart_data = normalize_prices(filtered_data)
         else:
-            overlays["swing_lows"] = swing_lows
+            chart_data = filtered_data
+            latest_prices = chart_data.ffill().iloc[-1]
 
-    if daily_lows is not None and show_fibonacci:
-        try:
-            daily_highs = get_daily_extreme(selected_assets[0], start_key, end_key, "High")
-        except RuntimeError:
-            st.warning("Daily high prices could not be downloaded for Fibonacci retracements.")
-        else:
-            levels = fibonacci_retracements(
-                daily_lows, daily_highs, local_today, chart_data.index.max(),
-                include_external=external_fibonacci_enabled,
-            )
-            if levels.empty:
-                st.caption("No confirmed weekly high–low swing is available by the chart’s final date.")
+        overlays = {}
+        sma_distances = {}
+        for enabled, weekly, label, key in (
+            (show_sma, False, "200-day SMA", "sma_data"),
+            (show_weekly_sma, True, "200-week SMA", "weekly_sma_data"),
+        ):
+            if is_norm:
+                continue
+            averages = calculate_sma(data[selected_assets], local_today, weekly=weekly)
+            # Include prior averages when the view starts on a holiday or today.
+            aligned = averages.reindex(
+                averages.index.union(chart_data.index),
+            ).ffill().reindex(chart_data.index)
+            latest_average = aligned.iloc[-1]
+            sma_distances[label] = (
+                latest_prices.div(latest_average.where(latest_average.ne(0))) - 1
+            ) * 100
+            if not enabled:
+                continue
+            overlays[key] = aligned
+            unavailable = aligned.columns[aligned.isna().all()].tolist()
+            if unavailable:
+                st.caption(
+                    f"{label} unavailable "
+                    f"(fewer than 200 {'weekly' if weekly else 'daily'} closes in fetched history): {', '.join(unavailable)}"
+                )
+
+        daily_lows = None
+        show_fibonacci = fibonacci_enabled or external_fibonacci_enabled
+        if single_price_chart and (swing_lows_enabled or show_fibonacci):
+            try:
+                daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low")
+            except RuntimeError:
+                st.warning("Daily low prices could not be downloaded for the selected overlays.")
+
+        if daily_lows is not None and swing_lows_enabled:
+            swing_lows = weekly_swing_lows(daily_lows, local_today, chart_data.index.max())
+            if swing_lows.empty:
+                st.caption("No confirmed weekly swing lows are available by the chart’s final date.")
             else:
-                if not fibonacci_enabled:
-                    levels = levels.loc[levels["Ratio"] > 1]
-                overlays["fibonacci_levels"] = levels
+                overlays["swing_lows"] = swing_lows
 
-    chart = build_comparison_chart(chart_data, is_norm, days_back, **overlays)
+        if daily_lows is not None and show_fibonacci:
+            try:
+                daily_highs = get_daily_extreme(selected_assets[0], start_key, end_key, "High")
+            except RuntimeError:
+                st.warning("Daily high prices could not be downloaded for Fibonacci retracements.")
+            else:
+                levels = fibonacci_retracements(
+                    daily_lows, daily_highs, local_today, chart_data.index.max(),
+                    include_external=external_fibonacci_enabled,
+                )
+                if levels.empty:
+                    st.caption("No confirmed weekly high–low swing is available by the chart’s final date.")
+                else:
+                    if not fibonacci_enabled:
+                        levels = levels.loc[levels["Ratio"] > 1]
+                    overlays["fibonacci_levels"] = levels
 
-status_ph.empty()   # Clear and completely remove status update box
+        chart = build_comparison_chart(chart_data, is_norm, days_back, **overlays)
 
-chart_ph.altair_chart(chart, width="stretch")
-if "^TNX" in selected_assets:
-    st.caption("^TNX tracks the 10-year Treasury yield (%). Its normalized change is a relative change in yield, not a bond investment return.")
-if show_sma:
-    st.caption("Dashed lines: 200-day SMA. Uses daily closes before today; current quotes are excluded.")
+    status_ph.empty()
 
-if show_weekly_sma:
-    st.caption("Dotted lines show the 200-week SMA, using closes from completed Monday–Sunday weeks.")
+    chart_ph.altair_chart(chart, width="stretch")
+    if "^TNX" in selected_assets:
+        st.caption("^TNX tracks the 10-year Treasury yield (%). Its normalized change is a relative change in yield, not a bond investment return.")
+    if show_sma:
+        st.caption("Dashed lines: 200-day SMA. Uses daily closes before today; current quotes are excluded.")
 
-if "swing_lows" in overlays:
-    st.caption("Purple lines mark confirmed weekly swing lows from their confirmation dates.")
+    if show_weekly_sma:
+        st.caption("Dotted lines show the 200-week SMA, using closes from completed Monday–Sunday weeks.")
 
-if "fibonacci_levels" in overlays:
-    st.caption("Teal lines show retracements of the latest confirmed weekly swing.")
+    if "swing_lows" in overlays:
+        st.caption("Purple lines mark confirmed weekly swing lows from their confirmation dates.")
 
-if sma_distances:
-    st.subheader("Distance from moving averages")
-    st.dataframe(
-        pd.DataFrame(sma_distances).rename_axis("Ticker").reset_index(),
-        width="stretch",
-        hide_index=True,
-        column_config={
-            label: st.column_config.NumberColumn(label, format="%+.2f%%")
-            for label in sma_distances
-        },
-    )
-    st.caption(
-        "Uses the latest plotted value in the selected range, including current crypto quotes "
-        "when available. Positive values are above the SMA. Blank cells indicate an unavailable comparison."
-    )
+    if "fibonacci_levels" in overlays:
+        st.caption("Teal lines show retracements of the latest confirmed weekly swing.")
 
-st.caption(f"**Last updated:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
-st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")
+    if sma_distances:
+        st.subheader("Distance from moving averages")
+        st.dataframe(
+            pd.DataFrame(sma_distances).rename_axis("Ticker").reset_index(),
+            width="stretch",
+            hide_index=True,
+            column_config={
+                label: st.column_config.NumberColumn(label, format="%+.2f%%")
+                for label in sma_distances
+            },
+        )
+        st.caption(
+            "Uses the latest plotted value in the selected range, including intraday prices "
+            "when available. Positive values are above the SMA. Blank cells indicate an unavailable comparison."
+        )
+
+    if end_date == local_today:
+        st.caption(
+            "Today's prices refresh every minute using the latest available Yahoo Finance data. "
+            "Market data may be delayed."
+        )
+    st.caption(f"**Chart refreshed:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
+    st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")
+
+
+render_comparison()
