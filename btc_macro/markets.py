@@ -1,0 +1,66 @@
+"""Scheduled sessions for the markets represented in the dashboard."""
+
+from datetime import date, datetime, timedelta
+from functools import lru_cache
+
+import pandas as pd
+import pandas_market_calendars as calendars
+
+
+US_EQUITIES = ("U.S. equities", "NYSE")
+CRYPTO = ("Crypto", "24/7")
+MUTUAL_FUNDS = ("Mutual funds", None)
+UNKNOWN = ("Schedule unavailable", None)
+
+BUILTIN_MARKETS = {
+    **dict.fromkeys(("SPY", "EFA", "IWM", "QQQ", "STRK", "NVDA", "AAPL", "TSLA", "^DJI"), US_EQUITIES),
+    **dict.fromkeys(("FDGRX", "FBAKX", "FSELX"), MUTUAL_FUNDS),
+    **dict.fromkeys(("BTC-USD", "ETH-USD", "SOL-USD"), CRYPTO),
+    **dict.fromkeys(("GC=F", "SI=F", "HG=F"), ("COMEX metals", "CMEGlobex_Metals")),
+    "^TNX": ("U.S. Treasury market", "SIFMAUS"),
+    "DX-Y.NYB": UNKNOWN,
+}
+
+EXCHANGE_MARKETS = {
+    **dict.fromkeys(("NYQ", "NMS", "NGM", "NCM", "ASE", "PCX", "BTS", "BATS"), US_EQUITIES),
+    "LSE": ("London Stock Exchange", "LSE"),
+    "TOR": ("Toronto Stock Exchange", "TSX"),
+    "HKG": ("Hong Kong Stock Exchange", "HKEX"),
+    "ASX": ("Australian Securities Exchange", "ASX"),
+}
+
+
+def market_for_instrument(instrument_type: str, exchange: str) -> tuple[str, str | None]:
+    if instrument_type == "CRYPTOCURRENCY":
+        return CRYPTO
+    if instrument_type == "MUTUALFUND":
+        return MUTUAL_FUNDS
+    return EXCHANGE_MARKETS.get(exchange, UNKNOWN)
+
+
+@lru_cache(maxsize=128)
+def _sessions(calendar_name: str, local_date: date) -> tuple[tuple[pd.Timestamp, pd.Timestamp], ...]:
+    calendar = calendars.get_calendar(calendar_name)
+    schedule = calendar.schedule(local_date - timedelta(days=2), local_date + timedelta(days=14))
+    sessions = []
+    for row in schedule.itertuples():
+        if pd.notna(getattr(row, "break_start", pd.NaT)):
+            sessions.extend(((row.market_open, row.break_start), (row.break_end, row.market_close)))
+        else:
+            sessions.append((row.market_open, row.market_close))
+    return tuple(sessions)
+
+
+def session_status(calendar_name: str, now: datetime) -> str:
+    """Describe whether a scheduled session is open and its next transition."""
+    if calendar_name == "24/7":
+        return "🟢 Open 24/7"
+
+    for opening, closing in _sessions(calendar_name, now.date()):
+        if now < opening:
+            local_open = opening.tz_convert(now.tzinfo)
+            return f"⚪ Closed · Opens {local_open:%a %b %d, %H:%M}"
+        if now < closing:
+            local_close = closing.tz_convert(now.tzinfo)
+            return f"🟢 Open · Closes {local_close:%a %b %d, %H:%M}"
+    return "⚪ Closed"

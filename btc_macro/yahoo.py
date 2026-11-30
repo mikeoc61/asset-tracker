@@ -78,6 +78,15 @@ def fetch_asset_name(symbol: str, ticker_factory: Optional[Callable] = None) -> 
     return symbol
 
 
+def fetch_asset_market(symbol: str) -> tuple[str, str]:
+    """Return Yahoo's instrument type and exchange code when available."""
+    try:
+        metadata = yf.Ticker(symbol).get_history_metadata()
+        return metadata.get("instrumentType", ""), metadata.get("exchangeName", "")
+    except Exception:
+        return "", ""
+
+
 def fetch_current_prices(
     tickers: list[str],
     as_of: date,
@@ -98,6 +107,16 @@ def fetch_current_prices(
             return {}
         return today.ffill().iloc[-1].dropna().to_dict()
     except Exception:
+        return {}
+
+
+def fetch_current_daily_prices(tickers: list[str], as_of: date) -> dict[str, float]:
+    """Get same-day daily prices for tickers without intraday bars."""
+    day = as_of.isoformat()
+    try:
+        daily = download_close_prices(tickers, day, ending_date=day)
+        return daily.loc[pd.Timestamp(as_of)].dropna().to_dict()
+    except (KeyError, RuntimeError):
         return {}
 
 

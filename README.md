@@ -28,7 +28,8 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   Fidelity Semis (FSELX), and 10Y T-Note Yld (^TNX).
 - Choose preset ranges from one week through five years, or custom start/end dates.
 - Display mixed equity and cryptocurrency calendars on one chart.
-- Refresh today's chart point every minute using the latest available intraday prices.
+- Show scheduled market status and the next open or close in local time.
+- Check current prices every minute and redraw the chart when a reported price changes.
 - Highlight individual series and sort the closing-price legend by latest value.
 - Read ticker and return labels at line endpoints in normalized mode.
 - Cache historical downloads, ticker validation, and current quotes.
@@ -148,13 +149,17 @@ clearing the application cache alone does not necessarily restart the process.
   end dates, and click **Apply dates**. Both dates are included; future dates and
   reversed ranges are not allowed. A single-day range displays points. Applied
   custom dates are remembered while switching presets within the same session.
-- Historical ranges ending before today use daily closing prices. Ranges ending
-  today refresh automatically while open and use the latest Yahoo Finance
-  1-minute bar from the dashboard's current date for each ticker when available.
-  Exchange delays still apply. Tickers without a current-day intraday bar use
-  the available daily data.
-- Dates use the runtime machine's timezone (shown beneath the chart), which may
-  differ between local and hosted deployments.
+- Historical ranges ending before today use daily closing prices. For ranges
+  ending today, the dashboard checks Yahoo Finance for new 1-minute prices
+  every minute and checks same-day daily prices for tickers without a minute
+  bar about every five minutes. An automatic redraw occurs when a reported
+  price changes or the range rolls over into a new day. Exchange delays still apply.
+- The market-status indicator uses regular-session calendars where available
+  and refreshes independently of the chart. It identifies crypto as open 24/7
+  and mutual funds as priced once per business day. The schedule can be
+  unavailable for some symbols.
+- Dates and session times use the browser's timezone when available, with the
+  server's timezone as a fallback.
 - Market data is provided for informational and visualization purposes.
 
 ## License

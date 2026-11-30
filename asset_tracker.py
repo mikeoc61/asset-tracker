@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta
 from functools import partial
 import time
 import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 import streamlit as st
@@ -26,6 +27,7 @@ import tzlocal
 from btc_macro.assets import ASSET_NAMES, asset_label
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, range_start, resolve_date_range
+from btc_macro.markets import BUILTIN_MARKETS, MUTUAL_FUNDS, market_for_instrument, session_status
 from btc_macro.transforms import (
     calculate_sma,
     fibonacci_retracements,
@@ -36,20 +38,23 @@ from btc_macro.transforms import (
 from btc_macro.yahoo import (
     apply_current_prices,
     download_close_prices,
+    fetch_asset_market,
     fetch_asset_name,
+    fetch_current_daily_prices,
     fetch_current_prices,
     ticker_has_recent_data,
 )
 
-# Get local timezone automatically
-local_tz = tzlocal.get_localzone()
-
-# Get *now* in your local timezone, and strip to date
-local_today = datetime.now(local_tz).date()
-
 # --- Set Page layout and titles ---
 st.set_page_config(layout="wide")
 st.title("📈 Asset Comparison")
+
+browser_timezone = st.context.timezone
+try:
+    local_tz = ZoneInfo(browser_timezone) if browser_timezone else tzlocal.get_localzone()
+except ZoneInfoNotFoundError:
+    local_tz = tzlocal.get_localzone()
+local_today = datetime.now(local_tz).date()
 
 # --- User Selected Options. Must be valid Ticker Symbol ---
 tickers = list(ASSET_NAMES)
@@ -81,6 +86,11 @@ def get_asset_name(symbol: str) -> str:
     return fetch_asset_name(symbol)
 
 
+@st.cache_data(ttl=24*3600, show_spinner=False)
+def get_asset_market(symbol: str) -> tuple[str, str | None]:
+    return market_for_instrument(*fetch_asset_market(symbol))
+
+
 # Also resolve custom symbols added earlier in this browser session.
 for symbol in st.session_state.ticker_list:
     if symbol not in ASSET_NAMES and symbol not in st.session_state.custom_asset_names:
@@ -106,6 +116,12 @@ def get_daily_extreme(ticker: str, starting_date: str, ending_date: str, field: 
 def get_current_prices(tickers_key: tuple[str, ...], as_of: date, timezone: str) -> dict[str, float]:
     """Share recent intraday prices across sessions with the same tickers."""
     return fetch_current_prices(list(tickers_key), as_of, timezone)
+
+
+@st.cache_data(ttl=295, show_spinner=False)
+def get_current_daily_prices(tickers_key: tuple[str, ...], as_of: date) -> dict[str, float]:
+    return fetch_current_daily_prices(list(tickers_key), as_of)
+
 
 # Allow common Yahoo formats: BRK.B, BTC-USD, GC=F, ^GSPC, DX-Y.NYB, etc.
 _TICKER_RE = re.compile(r"^[A-Z0-9.\-=\^]+$")
@@ -249,11 +265,63 @@ if not selected_assets:
     st.stop()
 
 
-@st.fragment(run_every="60s" if end_date == local_today else None)
-def render_comparison():
-    if end_date == local_today and datetime.now(local_tz).date() != local_today:
+tickers_key = tuple(sorted(selected_assets))
+markets = {}
+for ticker in selected_assets:
+    market = BUILTIN_MARKETS.get(ticker) or get_asset_market(ticker)
+    markets.setdefault(market, []).append(ticker)
+mutual_funds = markets.get(MUTUAL_FUNDS, [])
+intraday_tickers = tuple(ticker for ticker in tickers_key if ticker not in mutual_funds)
+
+
+def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[str, float]:
+    """Keep same-day observations available across partial or failed price lookups."""
+    scope = (local_today, str(local_tz))
+    previous_scope, intraday, daily, history = st.session_state.get(
+        "today_prices", (None, {}, {}, {}),
+    )
+    if previous_scope != scope:
+        intraday, daily, history = {}, {}, {}
+
+    if intraday_tickers:
+        intraday = intraday | get_current_prices(intraday_tickers, local_today, str(local_tz))
+    missing = tuple(ticker for ticker in tickers_key if ticker not in intraday)
+    if missing:
+        daily = daily | get_current_daily_prices(missing, local_today)
+    history = history | (history_prices or {})
+    st.session_state.today_prices = (scope, intraday, daily, history)
+    reported = history | daily | intraday
+    return {ticker: reported[ticker] for ticker in tickers_key if ticker in reported}
+
+
+# The monitor's initial render precedes the chart. Its timer compares against
+# the prices plotted by the most recent full run.
+displayed_today_prices: dict[str, float] | None = None
+
+
+@st.fragment(run_every="60s")
+def monitor_market():
+    now = datetime.now(local_tz)
+    if end_date == local_today and now.date() != local_today:
         st.rerun()
 
+    st.markdown(f"**Market status** · {local_tz}")
+    lines = []
+    for (name, calendar), symbols in markets.items():
+        tickers = ", ".join(symbols)
+        if calendar:
+            lines.append(f"{name} ({tickers}) · {session_status(calendar, now)}")
+        elif (name, calendar) == MUTUAL_FUNDS:
+            lines.append(f"{name} ({tickers}) · Priced once per business day")
+        else:
+            lines.append(f"{name} · {tickers}")
+    st.caption("  \n".join(lines))
+
+    if displayed_today_prices is not None and read_today_prices() != displayed_today_prices:
+        st.rerun()
+
+
+def render_comparison():
     chart_ph = st.empty()
     status_ph = st.empty()
 
@@ -267,7 +335,6 @@ def render_comparison():
 
         # Downloading once also verifies connectivity and identifies missing tickers.
         status.write(f"Downloading price data: {', '.join(selected_assets)}")
-        tickers_key = tuple(sorted(selected_assets))
         # Both averages power the Closing Price table, even with overlays disabled.
         fetch_start = start_date if is_norm else start_date - timedelta(days=5 * 365)
         start_key = fetch_start.isoformat()
@@ -290,8 +357,11 @@ def render_comparison():
             start_date,
             end_date,
         )
+        current_prices = None
         if end_date == local_today:
-            current_prices = get_current_prices(tickers_key, local_today, str(local_tz))
+            today_index = pd.Timestamp(local_today)
+            today_daily = data.loc[today_index].dropna().to_dict() if today_index in data.index else {}
+            current_prices = read_today_prices(today_daily)
             if current_prices:
                 filtered_data = apply_current_prices(
                     filtered_data.reindex(columns=selected_assets), current_prices, local_today,
@@ -300,7 +370,7 @@ def render_comparison():
 
         if filtered_data.empty and download_error is not None:
             st.error(f"Download failed: {download_error}")
-            st.stop()
+            return current_prices
 
         if all_nan_assets:
             st.warning(
@@ -310,7 +380,7 @@ def render_comparison():
         # Final guard: stop if nothing remains
         if filtered_data.empty:
             st.error("No valid price data available for the selected assets and date range.")
-            st.stop()
+            return current_prices
 
         selected_assets = filtered_data.columns.tolist()
 
@@ -416,11 +486,13 @@ def render_comparison():
 
     if end_date == local_today:
         st.caption(
-            "Today's prices refresh every minute using the latest available Yahoo Finance data. "
-            "Market data may be delayed."
+            "Checks today's prices every minute and updates the chart when a reported price changes. "
+            "Yahoo Finance data may be delayed."
         )
     st.caption(f"**Chart refreshed:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
     st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")
+    return current_prices
 
 
-render_comparison()
+monitor_market()
+displayed_today_prices = render_comparison()

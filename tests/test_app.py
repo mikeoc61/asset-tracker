@@ -26,10 +26,16 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.end = self.today - timedelta(days=30)
         download_patch = patch("btc_macro.yahoo.download_close_prices", side_effect=self._history)
         quotes_patch = patch("btc_macro.yahoo.fetch_current_prices", return_value={"BTC-USD": 999.0})
+        daily_patch = patch("btc_macro.yahoo.fetch_current_daily_prices", return_value={})
+        market_patch = patch("btc_macro.yahoo.fetch_asset_market", return_value=("EQUITY", "NMS"))
         self.download = download_patch.start()
         self.quotes = quotes_patch.start()
+        self.daily_prices = daily_patch.start()
+        market_patch.start()
         self.addCleanup(download_patch.stop)
         self.addCleanup(quotes_patch.stop)
+        self.addCleanup(daily_patch.stop)
+        self.addCleanup(market_patch.stop)
         self.app = AppTest.from_file(str(APP_PATH)).run(timeout=15)
         self._assert_no_errors()
 
@@ -313,8 +319,12 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._choose_custom(self.start, self.today, ["SPY", "BTC-USD", "FDGRX"])
         self._assert_no_errors()
         self.quotes.assert_called_once_with(
-            ["BTC-USD", "FDGRX", "SPY"], self.today, str(tzlocal.get_localzone()),
+            ["BTC-USD", "SPY"], self.today, str(tzlocal.get_localzone()),
         )
+        captions = "\n".join(caption.value for caption in self.app.caption)
+        self.assertIn("Crypto (BTC-USD) · 🟢 Open 24/7", captions)
+        self.assertIn("Mutual funds (FDGRX) · Priced once per business day", captions)
+        self.assertIn("U.S. equities (SPY)", captions)
         _, data = self._chart_data()
         latest = data.groupby("Asset").last()
         for ticker, value in {"BTC-USD": 899.0, "SPY": 30.0, "FDGRX": 20.0}.items():
@@ -332,6 +342,19 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(data["Asset"].tolist(), ["SPY"])
         self.assertEqual(data["Value"].tolist(), [0.0])
         self.assertEqual(pd.Timestamp(data["Date"].iloc[0]).date(), self.today)
+
+    def test_mutual_fund_uses_same_day_daily_price(self):
+        self.quotes.reset_mock()
+        self.daily_prices.reset_mock()
+        self.daily_prices.return_value = {"FDGRX": 125.0}
+
+        self._choose_custom(self.start, self.today, ["FDGRX"])
+
+        self._assert_no_errors()
+        self.quotes.assert_not_called()
+        self.daily_prices.assert_called_once_with(["FDGRX"], self.today)
+        _, data = self._chart_data()
+        self.assertAlmostEqual(data["Value"].iloc[-1], 25.0)
 
     def test_switching_back_to_a_preset_restores_today_end(self):
         self._choose_custom(self.start, self.end)
