@@ -60,7 +60,8 @@ from btc_macro.yahoo import (
 
 # --- Set Page layout and titles ---
 st.set_page_config(layout="wide")
-st.title("📈 Asset Comparison")
+title_column, market_status_column = st.columns([2, 3], gap="medium", vertical_alignment="center")
+title_column.title("📈 Asset Comparison")
 
 browser_timezone = st.context.timezone
 try:
@@ -668,5 +669,6 @@ def render_comparison():
     return current_prices, bars, after_hours_quotes
 
 
-monitor_market()
+with market_status_column:
+    monitor_market()
 displayed_today_prices, displayed_overnight_bars, displayed_after_hours_quotes = render_comparison()
