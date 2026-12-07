@@ -176,9 +176,10 @@ key = "your Alpaca API key ID"
 secret = "your Alpaca API secret key"
 ```
 
-For ranges ending today, the after-hours table shows the latest reported
-Alpaca SIP minute-bar close, its local timestamp, and the change from the Yahoo
-Finance regular close when available. It updates each minute with a 15-minute
+For ranges ending today, diamonds on the chart show the latest reported
+after-hours minute-bar close from Alpaca SIP. Hover for the price, local
+timestamp, and dollar and percentage change from the Yahoo Finance regular close
+when available. The chart checks for updates every minute, with a 15-minute
 data delay.
 
 The dashboard checks Alpaca's 15-minute-delayed SIP for selected U.S. stocks

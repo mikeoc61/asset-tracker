@@ -68,15 +68,20 @@ def build_comparison_chart(
     swing_lows: pd.DataFrame | None = None,
     fibonacci_levels: pd.DataFrame | None = None,
     overnight_bars: dict[str, tuple[datetime, float]] | None = None,
+    after_hours_points: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
+    has_after_hours = after_hours_points is not None and not after_hours_points.empty
     hover = alt.selection_point(fields=["Asset"], on="mouseover", clear="mouseout")
     single_price_chart = not is_normalized and prices.shape[1] == 1
 
     y_domain = None
     if is_normalized:
-        values = pd.to_numeric(chart_df["Value"], errors="coerce").dropna()
+        values = chart_df["Value"]
+        if has_after_hours:
+            values = pd.concat([values, after_hours_points["Value"]], ignore_index=True)
+        values = pd.to_numeric(values, errors="coerce").dropna()
         if not values.empty:
             low, high = float(values.min()), float(values.max())
             pad = (high - low) * 0.15 if high != low else max(abs(high) * 0.15, 1.0)
@@ -112,6 +117,9 @@ def build_comparison_chart(
     if is_normalized and y_domain:
         labels = _endpoint_labels(chart_df, y_domain)
         first_date, last_date = chart_df["Date"].min(), chart_df["Date"].max()
+        if has_after_hours:
+            first_date = min(first_date, after_hours_points["Date"].min())
+            last_date = max(last_date, after_hours_points["Date"].max())
         if first_date == last_date:
             first_date -= pd.Timedelta(days=1)
         date_span = max(last_date - first_date, pd.Timedelta(days=1))
@@ -311,5 +319,24 @@ def build_comparison_chart(
             else:
                 endpoint_text.mark.tooltip = _overnight_tooltip(normalized=True)
             layers.extend([connectors, endpoint_text])
+
+    if has_after_hours:
+        layers.append(
+            alt.Chart(after_hours_points)
+            .mark_point(shape="diamond", filled=True, size=110)
+            .encode(
+                x=alt.X("Date:T", title="Date", scale=x_scale),
+                y=y_axis,
+                color=color,
+                tooltip=[
+                    alt.Tooltip("Asset:N", title="Ticker"),
+                    alt.Tooltip("AfterHoursPrice:Q", title="After-hours price", format="$,.2f"),
+                    alt.Tooltip("RegularClose:Q", title="Regular close", format="$,.2f"),
+                    alt.Tooltip("AfterHoursChange:Q", title="Move since close (USD)", format="+$,.2f"),
+                    alt.Tooltip("AfterHoursReturn:Q", title="Move since close (%)", format="+.2%"),
+                    alt.Tooltip("AfterHoursTime:N", title="Bar time (15 min delayed)"),
+                ],
+            )
+        )
 
     return alt.layer(*layers).properties(width=800, height=600).interactive()

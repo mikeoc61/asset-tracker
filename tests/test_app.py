@@ -444,7 +444,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             pd.testing.assert_frame_equal(after_outage, recovered)
             self.assertIn("OvernightEpoch", json.dumps(spec))
 
-    def test_after_hours_shows_delayed_prices_beside_the_regular_close(self):
+    def test_after_hours_plots_delayed_prices_with_the_move_since_close(self):
         from btc_macro.markets import EASTERN
 
         now = datetime.now(EASTERN)
@@ -469,21 +469,38 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self._choose_custom(self.start, frozen_now.astimezone(tzlocal.get_localzone()).date(), ["SPY"])
             self._assert_no_errors()
             self.assertTrue(any("after-hours (SPY) · 🟢 Open" in c.value for c in self.app.caption))
-            self.assertIn("After-hours prices · Alpaca SIP · 15 min delayed", [c.value for c in self.app.caption])
-            table = self.app.dataframe[0].value
-            self.assertEqual(table.iloc[0]["Regular close"], 120.0)
-            self.assertEqual(table.iloc[0]["After-hours price"], 126.0)
-            self.assertAlmostEqual(table.iloc[0]["Since close"], 5.0)
+            self.assertIn("Diamonds show after-hours prices · Alpaca SIP · 15 min delayed", [c.value for c in self.app.caption])
+            self.assertEqual(len(self.app.dataframe), 0)
             self.assertEqual(quotes.call_args.args[3], opening)
             self.assertLessEqual(quotes.call_args.args[4], frozen_now - timedelta(minutes=15))
-            _, data = self._chart_data()
+            spec, data = self._chart_data()
             self.assertAlmostEqual(data["Value"].iloc[-1], 20.0)
+            layer = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == "diamond")
+            self.assertIn("Move since close (%)", [tip["title"] for tip in layer["encoding"]["tooltip"]])
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            dataset = next(data for data in proto.datasets if data.name == layer["data"]["name"])
+            point = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas().iloc[0]
+            self.assertAlmostEqual(point["Value"], 26.0)
+            self.assertEqual(point["RegularClose"], 120.0)
+            self.assertEqual(point["AfterHoursPrice"], 126.0)
+            self.assertEqual(point["AfterHoursChange"], 6.0)
+            self.assertAlmostEqual(point["AfterHoursReturn"], 0.05)
+
+            self.app.radio[0].set_value("Closing Price (USD)").run()
+            self._assert_no_errors()
+            spec, data = self._chart_data()
+            self.assertEqual(data["Value"].iloc[-1], 120.0)
+            layer = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == "diamond")
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            dataset = next(data for data in proto.datasets if data.name == layer["data"]["name"])
+            point = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas().iloc[0]
+            self.assertEqual(point["Value"], 126.0)
 
             quotes.reset_mock()
             self.app.date_input(key="custom_end").set_value(self.end)
             self.app.button[0].click().run()
             self._assert_no_errors()
-            self.assertFalse(any("After-hours prices" in c.value for c in self.app.caption))
+            self.assertNotIn("AfterHoursPrice", json.dumps(self._chart_data()[0]))
             quotes.assert_not_called()
 
     def test_switching_back_to_a_preset_restores_today_end(self):
