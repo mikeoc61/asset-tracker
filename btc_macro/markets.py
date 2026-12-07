@@ -1,13 +1,16 @@
 """Scheduled sessions for the markets represented in the dashboard."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pandas_market_calendars as calendars
 
 
 US_EQUITIES = ("U.S. equities", "NYSE")
+EASTERN = ZoneInfo("America/New_York")
+OVERNIGHT_START = date(2026, 12, 6)
 CRYPTO = ("Crypto", "24/7")
 MUTUAL_FUNDS = ("Mutual funds", None)
 UNKNOWN = ("Schedule unavailable", None)
@@ -56,11 +59,30 @@ def session_status(calendar_name: str, now: datetime) -> str:
     if calendar_name == "24/7":
         return "🟢 Open 24/7"
 
-    for opening, closing in _sessions(calendar_name, now.date()):
+    return scheduled_status(_sessions(calendar_name, now.date()), now)
+
+
+@lru_cache(maxsize=32)
+def overnight_equity_sessions(eastern_date: date) -> tuple[tuple[datetime, datetime], ...]:
+    """Return the exchange night session preceding each U.S. trading day."""
+    sessions = []
+    for core_open, _ in _sessions("NYSE", eastern_date):
+        trade_date = core_open.tz_convert(EASTERN).date()
+        night = trade_date - timedelta(days=1)
+        if night >= OVERNIGHT_START:
+            sessions.append((
+                datetime.combine(night, time(21), EASTERN),
+                datetime.combine(trade_date, time(4), EASTERN),
+            ))
+    return tuple(sessions)
+
+
+def scheduled_status(sessions, now: datetime) -> str:
+    for opening, closing in sessions:
         if now < opening:
-            local_open = opening.tz_convert(now.tzinfo)
+            local_open = opening.astimezone(now.tzinfo)
             return f"⚪ Closed · Opens {local_open:%a %b %d, %H:%M}"
         if now < closing:
-            local_close = closing.tz_convert(now.tzinfo)
+            local_close = closing.astimezone(now.tzinfo)
             return f"🟢 Open · Closes {local_close:%a %b %d, %H:%M}"
     return "⚪ Closed"

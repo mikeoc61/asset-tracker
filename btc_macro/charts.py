@@ -1,9 +1,29 @@
 """Altair charts for comparing asset prices and normalized returns."""
 
+from datetime import datetime
+
 import altair as alt
 import pandas as pd
 
 from btc_macro.transforms import to_chart_frame
+
+
+def _overnight_tooltip(*, normalized: bool = False) -> alt.ExprRef:
+    age = "max(0, floor((now() - datum.OvernightEpoch) / 60000))"
+    chart_value = "'% Change': format(datum.Value, '+.2f'), " if normalized else ""
+    basic = (
+        "{'Ticker': datum.Asset, 'Latest observation': timeFormat(datum.Date, '%b %d, %Y'), "
+        "'% Change': format(datum.Value, '+.2f')}"
+    ) if normalized else "null"
+    overnight = (
+        "{'Ticker': datum.Asset, "
+        f"{chart_value}"
+        "'Overnight price (USD)': format(datum.OvernightPrice, '$,.2f'), "
+        "'Source': 'Alpaca SIP overnight · 15 min delayed', "
+        "'Bar time': datum.OvernightTime, "
+        f"'Age': {age} + ({age} >= 30 ? ' min · Older bar' : ' min')}}"
+    )
+    return alt.ExprRef(expr=f"isValid(datum.OvernightEpoch) ? {overnight} : {basic}")
 
 
 def _endpoint_labels(chart_df: pd.DataFrame, y_domain: list[float]) -> pd.DataFrame:
@@ -47,6 +67,7 @@ def build_comparison_chart(
     weekly_sma_data: pd.DataFrame | None = None,
     swing_lows: pd.DataFrame | None = None,
     fibonacci_levels: pd.DataFrame | None = None,
+    overnight_bars: dict[str, tuple[datetime, float]] | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
@@ -224,6 +245,29 @@ def build_comparison_chart(
                 x=alt.X("End:T", title="Date"), text="RatioLabel:N",
             ),
         ])
+    overnight_details = pd.DataFrame([
+        {
+            "Asset": ticker,
+            "OvernightPrice": price,
+            "OvernightTime": f"{timestamp:%b %d, %H:%M %Z}",
+            "OvernightEpoch": timestamp.timestamp() * 1000,
+        }
+        for ticker, (timestamp, price) in (overnight_bars or {}).items()
+    ])
+    if not overnight_details.empty:
+        overnight_points = (
+            chart_df.dropna(subset=["Value"]).sort_values("Date")
+            .drop_duplicates("Asset", keep="last").merge(overnight_details, on="Asset")
+        )
+        layers.append(
+            alt.Chart(overnight_points)
+            .mark_point(
+                filled=True, size=65,
+                tooltip=_overnight_tooltip(normalized=is_normalized),
+            )
+            .encode(x=alt.X("Date:T", title="Date", scale=x_scale), y=y_axis, color=color)
+        )
+
     if is_normalized:
         baseline = (
             alt.Chart(pd.DataFrame({"y": [0]}))
@@ -242,8 +286,11 @@ def build_comparison_chart(
                     color=color,
                 )
             )
+            endpoint_rows = (
+                labels if overnight_details.empty else labels.merge(overnight_details, on="Asset", how="left")
+            )
             endpoint_text = (
-                alt.Chart(labels)
+                alt.Chart(endpoint_rows)
                 .transform_calculate(LabelDate=label_date_expression)
                 .mark_text(align="left", baseline="middle", dx=6, fontSize=11, limit=140)
                 .encode(
@@ -251,13 +298,18 @@ def build_comparison_chart(
                     y=alt.Y("LabelValue:Q", title=value_title), text="Label:N",
                     color=color,
                     opacity=alt.condition(hover, alt.value(1.0), alt.value(0.4)),
+                )
+            )
+            if overnight_details.empty:
+                endpoint_text = endpoint_text.encode(
                     tooltip=[
                         alt.Tooltip("Asset:N", title="Ticker"),
                         alt.Tooltip("Date:T", title="Latest observation"),
                         alt.Tooltip("Value:Q", title="% Change", format="+.2f"),
                     ],
                 )
-            )
+            else:
+                endpoint_text.mark.tooltip = _overnight_tooltip(normalized=True)
             layers.extend([connectors, endpoint_text])
 
     return alt.layer(*layers).properties(width=800, height=600).interactive()

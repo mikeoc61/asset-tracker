@@ -1,8 +1,8 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from btc_macro.markets import session_status
+from btc_macro.markets import overnight_equity_sessions, scheduled_status, session_status
 
 
 class MarketSessionTests(unittest.TestCase):
@@ -31,3 +31,21 @@ class MarketSessionTests(unittest.TestCase):
             "🟢 Open · Closes Mon Jul 13, 11:00",
         )
         self.assertEqual(session_status("24/7", sunday), "🟢 Open 24/7")
+
+    def test_equity_overnight_launch_and_holiday(self):
+        sunday = datetime(2026, 12, 6, 16, 0, tzinfo=self.timezone)
+        sessions = overnight_equity_sessions(sunday.date())
+        self.assertEqual(
+            scheduled_status(sessions, sunday - timedelta(minutes=1)),
+            "⚪ Closed · Opens Sun Dec 06, 16:00",
+        )
+        self.assertEqual(
+            scheduled_status(sessions, sunday),
+            "🟢 Open · Closes Sun Dec 06, 23:00",
+        )
+
+        christmas_eve = datetime(2026, 12, 24, 17, 0, tzinfo=self.timezone)
+        self.assertEqual(
+            scheduled_status(overnight_equity_sessions(christmas_eve.date()), christmas_eve),
+            "⚪ Closed · Opens Sun Dec 27, 16:00",
+        )

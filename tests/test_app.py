@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import pyarrow.ipc as ipc
+import requests
 import streamlit as st
 import tzlocal
 from streamlit.testing.v1 import AppTest
@@ -355,6 +356,89 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.daily_prices.assert_called_once_with(["FDGRX"], self.today)
         _, data = self._chart_data()
         self.assertAlmostEqual(data["Value"].iloc[-1], 25.0)
+
+    def test_overnight_sip_quote_appears_in_hover_for_current_range_only(self):
+        now = datetime.now(tzlocal.get_localzone())
+        bar_time = now - timedelta(minutes=40)
+        sessions = ((now - timedelta(hours=2), now + timedelta(hours=3)),)
+        self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+
+        with patch("btc_macro.markets.overnight_equity_sessions", return_value=sessions), patch(
+            "btc_macro.alpaca.latest_overnight_bars", return_value={"SPY": (bar_time, 135.0)},
+        ) as quotes:
+            self._choose_custom(self.start, self.today, ["SPY", "BTC-USD"])
+            self._assert_no_errors()
+            captions = "\n".join(caption.value for caption in self.app.caption)
+            self.assertNotIn("Alpaca SIP overnight · 15 min delayed", captions)
+            self.assertNotIn("SPY · $135.00", captions)
+            self.assertEqual(quotes.call_args.args[0], ("SPY",))
+
+            spec, data = self._chart_data()
+            point = next(layer for layer in spec["layer"] if layer["mark"]["type"] == "point")
+            for layer in (point, spec["layer"][-1]):
+                tooltip = layer["mark"]["tooltip"]["expr"]
+                self.assertIn("Alpaca SIP overnight · 15 min delayed", tooltip)
+                self.assertIn("Older bar", tooltip)
+                self.assertIn("datum.OvernightTime", tooltip)
+            expected = 35.0 if bar_time.date() == self.today else 20.0
+            self.assertAlmostEqual(data[data["Asset"] == "SPY"]["Value"].iloc[-1], expected)
+
+            quotes.reset_mock()
+            self.app.date_input(key="custom_end").set_value(self.end)
+            self.app.button[0].click().run()
+            self._assert_no_errors()
+            historical_spec, _ = self._chart_data()
+            self.assertNotIn("OvernightEpoch", json.dumps(historical_spec))
+            quotes.assert_not_called()
+
+    def test_missing_alpaca_key_leaves_yahoo_chart_available(self):
+        now = datetime.now(tzlocal.get_localzone())
+        sessions = ((now - timedelta(hours=2), now + timedelta(hours=3)),)
+        self.app.secrets["alpaca"] = {"key": "test-key"}
+        self.quotes.return_value = {"SPY": 130.0}
+
+        with patch("btc_macro.markets.overnight_equity_sessions", return_value=sessions), patch(
+            "btc_macro.alpaca.latest_overnight_bars",
+        ) as alpaca:
+            self._choose_custom(self.start, self.today, ["SPY"])
+            self._assert_no_errors()
+            alpaca.assert_not_called()
+            spec, data = self._chart_data()
+            self.assertAlmostEqual(data["Value"].iloc[-1], 30.0)
+            self.assertNotIn("OvernightEpoch", json.dumps(spec))
+
+    def test_alpaca_outage_falls_back_to_yahoo_and_preserves_an_existing_overnight_bar(self):
+        now = datetime.now(tzlocal.get_localzone())
+        bar_time = now - timedelta(minutes=20)
+        sessions = ((now - timedelta(hours=2), now + timedelta(hours=3)),)
+        self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+        self.quotes.return_value = {"SPY": 130.0}
+
+        with patch("btc_macro.markets.overnight_equity_sessions", return_value=sessions), patch(
+            "btc_macro.alpaca.latest_overnight_bars", side_effect=requests.Timeout("offline"),
+        ) as alpaca:
+            self._choose_custom(self.start, self.today, ["SPY"])
+            self._assert_no_errors()
+            self.assertIn("Alpaca data is temporarily unavailable.", [c.value for c in self.app.caption])
+            spec, data = self._chart_data()
+            self.assertAlmostEqual(data["Value"].iloc[-1], 30.0)
+            self.assertNotIn("OvernightEpoch", json.dumps(spec))
+
+            alpaca.side_effect = None
+            alpaca.return_value = {"SPY": (bar_time, 135.0)}
+            st.cache_data.clear()
+            self.app.run()
+            self._assert_no_errors()
+            spec, recovered = self._chart_data()
+            self.assertIn("OvernightEpoch", json.dumps(spec))
+
+            alpaca.side_effect = requests.Timeout("offline again")
+            st.cache_data.clear()
+            self.app.run()
+            self._assert_no_errors()
+            spec, after_outage = self._chart_data()
+            pd.testing.assert_frame_equal(after_outage, recovered)
+            self.assertIn("OvernightEpoch", json.dumps(spec))
 
     def test_switching_back_to_a_preset_restores_today_end(self):
         self._choose_custom(self.start, self.end)

@@ -162,6 +162,46 @@ clearing the application cache alone does not necessarily restart the process.
   server's timezone as a fallback.
 - Market data is provided for informational and visualization purposes.
 
+### Alpaca overnight prices
+
+The dashboard shows the U.S. equity overnight schedule separately from the
+regular session. To enable delayed Alpaca prices on a private Streamlit
+Community Cloud deployment, set app sharing to **Only specific people can
+view this app**, then add the Alpaca key pair under **Settings → Secrets**:
+
+```toml
+[alpaca]
+key = "your Alpaca API key ID"
+secret = "your Alpaca API secret key"
+```
+
+The dashboard checks Alpaca's 15-minute-delayed SIP for selected U.S. stocks
+and ETFs during the overnight session, including the final delayed bars as
+they arrive. Hover over an overnight point or its endpoint label to see the
+source, overnight price, local timestamp, and age.
+Bars timestamped on the dashboard's current date can update the chart's
+current-day point. Historical prices and indicator calculations still use
+Yahoo Finance data. Without both keys, the chart uses Yahoo Finance.
+If Alpaca is unavailable during an overnight session, the chart keeps any
+bars already received for that session with their original timestamps.
+Tickers without a bar continue to use Yahoo Finance while the app retries
+Alpaca on the next scheduled price check.
+
+#### Local feed test
+
+For a local test, set `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` in your
+environment using an Alpaca key pair with SIP data access. Run the pilot with
+the Eastern calendar date on which the overnight session opens:
+
+```sh
+./venv/bin/python alpaca_overnight_pilot.py 2026-12-06
+```
+
+The pilot queries one-minute consolidated SIP bars for QQQ, SPY, AAPL, and
+ARTY, from 9 p.m. to 4 a.m. ET. It reports coverage and the age of the latest
+bar relative to the request cutoff. The request uses a 15-minute cutoff by
+default. Use `--real-time` with a subscription that includes real-time SIP.
+
 ## License
 
 MIT License.

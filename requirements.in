@@ -2,6 +2,7 @@
 altair==5.5.0
 pandas==2.2.3
 pandas-market-calendars==5.0.0
+requests==2.32.3
 streamlit==1.53.1
 tzlocal==5.3.1
 yfinance==0.2.61

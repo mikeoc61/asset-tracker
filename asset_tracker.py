@@ -14,20 +14,32 @@ Reference:
 - https://medium.com/@kasperjuunge/yfinance-10-ways-to-get-stock-data-with-python-6677f49e8282
 """
 
-from datetime import date, datetime, timedelta
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 import time
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
+import requests
 import streamlit as st
 import tzlocal
 
+from btc_macro.alpaca import SIP_DELAY, latest_overnight_bars
 from btc_macro.assets import ASSET_NAMES, asset_label
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, range_start, resolve_date_range
-from btc_macro.markets import BUILTIN_MARKETS, MUTUAL_FUNDS, market_for_instrument, session_status
+from btc_macro.markets import (
+    BUILTIN_MARKETS,
+    EASTERN,
+    MUTUAL_FUNDS,
+    US_EQUITIES,
+    market_for_instrument,
+    overnight_equity_sessions,
+    scheduled_status,
+    session_status,
+)
 from btc_macro.transforms import (
     calculate_sma,
     fibonacci_retracements,
@@ -55,6 +67,16 @@ try:
 except ZoneInfoNotFoundError:
     local_tz = tzlocal.get_localzone()
 local_today = datetime.now(local_tz).date()
+
+try:
+    alpaca_settings = st.secrets.get("alpaca", {})
+except FileNotFoundError:
+    alpaca_settings = {}
+alpaca_key = alpaca_secret = ""
+if isinstance(alpaca_settings, Mapping):
+    key, secret = alpaca_settings.get("key"), alpaca_settings.get("secret")
+    if isinstance(key, str) and isinstance(secret, str):
+        alpaca_key, alpaca_secret = key.strip(), secret.strip()
 
 # --- User Selected Options. Must be valid Ticker Symbol ---
 tickers = list(ASSET_NAMES)
@@ -121,6 +143,16 @@ def get_current_prices(tickers_key: tuple[str, ...], as_of: date, timezone: str)
 @st.cache_data(ttl=295, show_spinner=False)
 def get_current_daily_prices(tickers_key: tuple[str, ...], as_of: date) -> dict[str, float]:
     return fetch_current_daily_prices(list(tickers_key), as_of)
+
+
+@st.cache_data(ttl=55, show_spinner=False)
+def get_overnight_bars(
+    symbols: tuple[str, ...], key: str, secret: str, opening: datetime, cutoff: datetime,
+) -> dict[str, tuple[datetime, float]] | None:
+    try:
+        return latest_overnight_bars(symbols, key, secret, opening, cutoff)
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
 
 
 # Allow common Yahoo formats: BRK.B, BTC-USD, GC=F, ^GSPC, DX-Y.NYB, etc.
@@ -272,6 +304,47 @@ for ticker in selected_assets:
     markets.setdefault(market, []).append(ticker)
 mutual_funds = markets.get(MUTUAL_FUNDS, [])
 intraday_tickers = tuple(ticker for ticker in tickers_key if ticker not in mutual_funds)
+overnight_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if not ticker.startswith("^"))
+
+
+def read_overnight_bars(now: datetime, sessions) -> tuple[dict[str, tuple[datetime, float]], str | None]:
+    for opening, closing in sessions:
+        if opening <= now < closing + SIP_DELAY:
+            break
+    else:
+        return {}, None
+
+    cutoff = min(
+        now.astimezone(timezone.utc).replace(second=0, microsecond=0) - SIP_DELAY,
+        closing - timedelta(minutes=1),
+    )
+    if cutoff < opening:
+        return {}, "Waiting for the first delayed bars of the session."
+
+    previous_opening, previous_bars = st.session_state.get("overnight_bars", (None, {}))
+    bars = previous_bars.copy() if previous_opening == opening else {}
+    latest = get_overnight_bars(
+        tuple(sorted(overnight_tickers)), alpaca_key, alpaca_secret, opening, cutoff,
+    )
+    for ticker, bar in (latest or {}).items():
+        if ticker not in bars or bar[0] >= bars[ticker][0]:
+            bars[ticker] = bar
+    st.session_state.overnight_bars = (opening, bars)
+    selected = {ticker: bars[ticker] for ticker in overnight_tickers if ticker in bars}
+    if latest is None:
+        return selected, "Alpaca data is temporarily unavailable."
+    if not selected:
+        return selected, "No overnight bars reported yet for the selected tickers."
+    return selected, None
+
+
+def apply_overnight_quotes(
+    prices: dict[str, float], bars: dict[str, tuple[datetime, float]],
+) -> dict[str, float]:
+    return prices | {
+        ticker: price for ticker, (timestamp, price) in bars.items()
+        if timestamp.astimezone(local_tz).date() == local_today
+    }
 
 
 def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[str, float]:
@@ -297,6 +370,7 @@ def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[st
 # The monitor's initial render precedes the chart. Its timer compares against
 # the prices plotted by the most recent full run.
 displayed_today_prices: dict[str, float] | None = None
+displayed_overnight_bars: dict[str, tuple[datetime, float]] = {}
 
 
 @st.fragment(run_every="60s")
@@ -310,14 +384,28 @@ def monitor_market():
     for (name, calendar), symbols in markets.items():
         tickers = ", ".join(symbols)
         if calendar:
-            lines.append(f"{name} ({tickers}) · {session_status(calendar, now)}")
+            session = " regular session" if (name, calendar) == US_EQUITIES and overnight_tickers else ""
+            lines.append(f"{name} ({tickers}){session} · {session_status(calendar, now)}")
         elif (name, calendar) == MUTUAL_FUNDS:
             lines.append(f"{name} ({tickers}) · Priced once per business day")
         else:
             lines.append(f"{name} · {tickers}")
+    sessions = overnight_equity_sessions(now.astimezone(EASTERN).date()) if overnight_tickers else ()
+    if sessions:
+        tickers = ", ".join(overnight_tickers)
+        lines.append(f"U.S. equities overnight ({tickers}) · {scheduled_status(sessions, now)}")
     st.caption("  \n".join(lines))
 
-    if displayed_today_prices is not None and read_today_prices() != displayed_today_prices:
+    bars = {}
+    if end_date == local_today and overnight_tickers and alpaca_key and alpaca_secret:
+        bars, note = read_overnight_bars(now, sessions)
+        if note:
+            st.caption(note)
+
+    if displayed_today_prices is not None and (
+        apply_overnight_quotes(read_today_prices(), bars) != displayed_today_prices
+        or bars != displayed_overnight_bars
+    ):
         st.rerun()
 
 
@@ -358,10 +446,16 @@ def render_comparison():
             end_date,
         )
         current_prices = None
+        bars = {}
         if end_date == local_today:
             today_index = pd.Timestamp(local_today)
             today_daily = data.loc[today_index].dropna().to_dict() if today_index in data.index else {}
             current_prices = read_today_prices(today_daily)
+            if overnight_tickers and alpaca_key and alpaca_secret:
+                now = datetime.now(local_tz)
+                sessions = overnight_equity_sessions(now.astimezone(EASTERN).date())
+                bars, _ = read_overnight_bars(now, sessions)
+                current_prices = apply_overnight_quotes(current_prices, bars)
             if current_prices:
                 filtered_data = apply_current_prices(
                     filtered_data.reindex(columns=selected_assets), current_prices, local_today,
@@ -370,7 +464,7 @@ def render_comparison():
 
         if filtered_data.empty and download_error is not None:
             st.error(f"Download failed: {download_error}")
-            return current_prices
+            return current_prices, bars
 
         if all_nan_assets:
             st.warning(
@@ -380,7 +474,7 @@ def render_comparison():
         # Final guard: stop if nothing remains
         if filtered_data.empty:
             st.error("No valid price data available for the selected assets and date range.")
-            return current_prices
+            return current_prices, bars
 
         selected_assets = filtered_data.columns.tolist()
 
@@ -449,7 +543,14 @@ def render_comparison():
                         levels = levels.loc[levels["Ratio"] > 1]
                     overlays["fibonacci_levels"] = levels
 
-        chart = build_comparison_chart(chart_data, is_norm, days_back, **overlays)
+        chart = build_comparison_chart(
+            chart_data, is_norm, days_back,
+            overnight_bars={
+                ticker: (timestamp.astimezone(local_tz), price)
+                for ticker, (timestamp, price) in bars.items()
+            },
+            **overlays,
+        )
 
     status_ph.empty()
 
@@ -486,13 +587,13 @@ def render_comparison():
 
     if end_date == local_today:
         st.caption(
-            "Checks today's prices every minute and updates the chart when a reported price changes. "
-            "Yahoo Finance data may be delayed."
+            "Checks today's prices every minute. The chart updates when a price changes or a new "
+            "overnight bar arrives. Yahoo Finance data may be delayed."
         )
     st.caption(f"**Chart refreshed:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
     st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")
-    return current_prices
+    return current_prices, bars
 
 
 monitor_market()
-displayed_today_prices = render_comparison()
+displayed_today_prices, displayed_overnight_bars = render_comparison()
