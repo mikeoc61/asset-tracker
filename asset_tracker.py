@@ -436,7 +436,9 @@ def monitor_market():
     if end_date == local_today and now.date() != local_today:
         st.rerun()
 
-    st.markdown(f"**Market status** · {local_tz}")
+    with st.container(horizontal=True, horizontal_alignment="right", gap=None):
+        status_block = st.container(width="content")
+    status_block.markdown(f"**Market status** · {local_tz}")
     lines = []
     for (name, calendar), symbols in markets.items():
         tickers = ", ".join(symbols)
@@ -455,17 +457,17 @@ def monitor_market():
         lines.append(f"U.S. equities after-hours ({tickers}) · {scheduled_status(after_hours, now)}")
         if sessions:
             lines.append(f"U.S. equities overnight ({tickers}) · {scheduled_status(sessions, now)}")
-    st.caption("  \n".join(lines))
+    status_block.caption("  \n".join(lines))
 
     bars = {}
     after_hours_quotes = {}
     if end_date == local_today and alpaca_enabled:
         after_hours_quotes, note = read_after_hours_quotes(now, after_hours)
         if note:
-            st.caption(f"After-hours · {note}")
+            status_block.caption(f"After-hours · {note}")
         bars, note = read_overnight_bars(now, sessions)
         if note:
-            st.caption(note)
+            status_block.caption(note)
 
     if displayed_today_prices is not None and (
         apply_overnight_quotes(read_today_prices(), bars) != displayed_today_prices
