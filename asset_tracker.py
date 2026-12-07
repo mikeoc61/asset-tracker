@@ -305,6 +305,7 @@ for ticker in selected_assets:
 mutual_funds = markets.get(MUTUAL_FUNDS, [])
 intraday_tickers = tuple(ticker for ticker in tickers_key if ticker not in mutual_funds)
 overnight_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if not ticker.startswith("^"))
+alpaca_enabled = bool(overnight_tickers and alpaca_key and alpaca_secret)
 
 
 def read_overnight_bars(now: datetime, sessions) -> tuple[dict[str, tuple[datetime, float]], str | None]:
@@ -397,7 +398,7 @@ def monitor_market():
     st.caption("  \n".join(lines))
 
     bars = {}
-    if end_date == local_today and overnight_tickers and alpaca_key and alpaca_secret:
+    if end_date == local_today and alpaca_enabled:
         bars, note = read_overnight_bars(now, sessions)
         if note:
             st.caption(note)
@@ -451,7 +452,7 @@ def render_comparison():
             today_index = pd.Timestamp(local_today)
             today_daily = data.loc[today_index].dropna().to_dict() if today_index in data.index else {}
             current_prices = read_today_prices(today_daily)
-            if overnight_tickers and alpaca_key and alpaca_secret:
+            if alpaca_enabled:
                 now = datetime.now(local_tz)
                 sessions = overnight_equity_sessions(now.astimezone(EASTERN).date())
                 bars, _ = read_overnight_bars(now, sessions)
@@ -586,10 +587,11 @@ def render_comparison():
         )
 
     if end_date == local_today:
-        st.caption(
-            "Checks today's prices every minute. The chart updates when a price changes or a new "
-            "overnight bar arrives. Yahoo Finance data may be delayed."
+        update_note = (
+            " or a new overnight bar arrives. Alpaca overnight prices are delayed 15 minutes."
+            if alpaca_enabled else ". Yahoo Finance data may be delayed."
         )
+        st.caption(f"Checks prices every minute and redraws the chart when a price changes{update_note}")
     st.caption(f"**Chart refreshed:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
     st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")
     return current_prices, bars
