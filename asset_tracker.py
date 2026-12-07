@@ -26,7 +26,7 @@ import requests
 import streamlit as st
 import tzlocal
 
-from btc_macro.alpaca import SIP_DELAY, latest_overnight_bars
+from btc_macro.alpaca import SIP_DELAY, latest_session_bars
 from btc_macro.assets import ASSET_NAMES, asset_label
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, range_start, resolve_date_range
@@ -35,6 +35,7 @@ from btc_macro.markets import (
     EASTERN,
     MUTUAL_FUNDS,
     US_EQUITIES,
+    after_hours_equity_sessions,
     market_for_instrument,
     overnight_equity_sessions,
     scheduled_status,
@@ -146,11 +147,11 @@ def get_current_daily_prices(tickers_key: tuple[str, ...], as_of: date) -> dict[
 
 
 @st.cache_data(ttl=55, show_spinner=False)
-def get_overnight_bars(
+def get_session_bars(
     symbols: tuple[str, ...], key: str, secret: str, opening: datetime, cutoff: datetime,
 ) -> dict[str, tuple[datetime, float]] | None:
     try:
-        return latest_overnight_bars(symbols, key, secret, opening, cutoff)
+        return latest_session_bars(symbols, key, secret, opening, cutoff)
     except (requests.RequestException, ValueError, KeyError, TypeError):
         return None
 
@@ -311,10 +312,13 @@ alpaca_enabled = bool(overnight_tickers and alpaca_key and alpaca_secret)
 def read_overnight_bars(now: datetime, sessions) -> tuple[dict[str, tuple[datetime, float]], str | None]:
     for opening, closing in sessions:
         if opening <= now < closing + SIP_DELAY:
-            break
-    else:
-        return {}, None
+            return read_session_bars(now, opening, closing, "overnight")
+    return {}, None
 
+
+def read_session_bars(
+    now: datetime, opening: datetime, closing: datetime, session: str,
+) -> tuple[dict[str, tuple[datetime, float]], str | None]:
     cutoff = min(
         now.astimezone(timezone.utc).replace(second=0, microsecond=0) - SIP_DELAY,
         closing - timedelta(minutes=1),
@@ -322,21 +326,63 @@ def read_overnight_bars(now: datetime, sessions) -> tuple[dict[str, tuple[dateti
     if cutoff < opening:
         return {}, "Waiting for the first delayed bars of the session."
 
-    previous_opening, previous_bars = st.session_state.get("overnight_bars", (None, {}))
+    state_key = f"{session}_bars"
+    previous_opening, previous_bars = st.session_state.get(state_key, (None, {}))
     bars = previous_bars.copy() if previous_opening == opening else {}
-    latest = get_overnight_bars(
+    latest = get_session_bars(
         tuple(sorted(overnight_tickers)), alpaca_key, alpaca_secret, opening, cutoff,
     )
     for ticker, bar in (latest or {}).items():
         if ticker not in bars or bar[0] >= bars[ticker][0]:
             bars[ticker] = bar
-    st.session_state.overnight_bars = (opening, bars)
+    st.session_state[state_key] = (opening, bars)
     selected = {ticker: bars[ticker] for ticker in overnight_tickers if ticker in bars}
     if latest is None:
         return selected, "Alpaca data is temporarily unavailable."
     if not selected:
-        return selected, "No overnight bars reported yet for the selected tickers."
+        return selected, f"No {session} bars reported yet for the selected tickers."
     return selected, None
+
+
+def show_after_hours_quotes(now: datetime, sessions) -> None:
+    eastern_date = now.astimezone(EASTERN).date()
+    for opening, closing in sessions:
+        if opening.date() == eastern_date and opening <= now:
+            break
+    else:
+        return
+
+    bars, note = read_session_bars(now, opening, closing, "after-hours")
+    if note:
+        st.caption(f"After-hours · {note}")
+    if not bars:
+        return
+
+    closes = get_current_daily_prices(tuple(sorted(bars)), eastern_date)
+    rows = []
+    for ticker in overnight_tickers:
+        if ticker not in bars:
+            continue
+        timestamp, price = bars[ticker]
+        close = closes.get(ticker)
+        rows.append({
+            "Ticker": ticker,
+            "Regular close": close,
+            "After-hours price": price,
+            "Since close": (price / close - 1) * 100 if close else None,
+            "As of": timestamp.astimezone(local_tz).strftime("%b %d, %H:%M %Z"),
+        })
+    st.caption("After-hours prices · Alpaca SIP · 15 min delayed")
+    st.dataframe(
+        pd.DataFrame(rows).astype({"Regular close": float, "Since close": float}),
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Regular close": st.column_config.NumberColumn(format="$%.2f"),
+            "After-hours price": st.column_config.NumberColumn(format="$%.2f"),
+            "Since close": st.column_config.NumberColumn(format="%+.2f%%"),
+        },
+    )
 
 
 def apply_overnight_quotes(
@@ -391,14 +437,19 @@ def monitor_market():
             lines.append(f"{name} ({tickers}) · Priced once per business day")
         else:
             lines.append(f"{name} · {tickers}")
-    sessions = overnight_equity_sessions(now.astimezone(EASTERN).date()) if overnight_tickers else ()
-    if sessions:
+    eastern_date = now.astimezone(EASTERN).date()
+    after_hours = after_hours_equity_sessions(eastern_date) if overnight_tickers else ()
+    sessions = overnight_equity_sessions(eastern_date) if overnight_tickers else ()
+    if overnight_tickers:
         tickers = ", ".join(overnight_tickers)
-        lines.append(f"U.S. equities overnight ({tickers}) · {scheduled_status(sessions, now)}")
+        lines.append(f"U.S. equities after-hours ({tickers}) · {scheduled_status(after_hours, now)}")
+        if sessions:
+            lines.append(f"U.S. equities overnight ({tickers}) · {scheduled_status(sessions, now)}")
     st.caption("  \n".join(lines))
 
     bars = {}
     if end_date == local_today and alpaca_enabled:
+        show_after_hours_quotes(now, after_hours)
         bars, note = read_overnight_bars(now, sessions)
         if note:
             st.caption(note)

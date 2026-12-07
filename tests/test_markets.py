@@ -2,7 +2,12 @@ import unittest
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from btc_macro.markets import overnight_equity_sessions, scheduled_status, session_status
+from btc_macro.markets import (
+    after_hours_equity_sessions,
+    overnight_equity_sessions,
+    scheduled_status,
+    session_status,
+)
 
 
 class MarketSessionTests(unittest.TestCase):
@@ -48,4 +53,21 @@ class MarketSessionTests(unittest.TestCase):
         self.assertEqual(
             scheduled_status(overnight_equity_sessions(christmas_eve.date()), christmas_eve),
             "⚪ Closed · Opens Sun Dec 27, 16:00",
+        )
+
+    def test_after_hours_covers_the_gap_and_respects_the_exchange_calendar(self):
+        monday = datetime(2026, 12, 7, 12, 46, tzinfo=self.timezone)
+        sessions = after_hours_equity_sessions(monday.date())
+        self.assertEqual(scheduled_status(sessions, monday), "🟢 Open · Closes Mon Dec 07, 15:00")
+        self.assertEqual(
+            scheduled_status(sessions, monday.replace(hour=15, minute=0)),
+            "⚪ Closed · Opens Tue Dec 08, 11:00",
+        )
+
+        thanksgiving = datetime(2026, 11, 26, 11, 0, tzinfo=self.timezone)
+        sessions = after_hours_equity_sessions(thanksgiving.date())
+        self.assertEqual(scheduled_status(sessions, thanksgiving), "⚪ Closed · Opens Fri Nov 27, 08:00")
+        self.assertEqual(
+            scheduled_status(sessions, thanksgiving + timedelta(days=1)),
+            "🟢 Open · Closes Fri Nov 27, 12:00",
         )

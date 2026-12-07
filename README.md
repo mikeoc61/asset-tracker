@@ -162,10 +162,11 @@ clearing the application cache alone does not necessarily restart the process.
   server's timezone as a fallback.
 - Market data is provided for informational and visualization purposes.
 
-### Alpaca overnight prices
+### Alpaca after-hours and overnight prices
 
-The dashboard shows the U.S. equity overnight schedule separately from the
-regular session. To enable delayed Alpaca prices on a private Streamlit
+The dashboard shows regular, after-hours, and exchange overnight schedules for
+U.S. equities. The after-hours schedule follows NYSE Arca's late session.
+To enable delayed Alpaca prices on a private Streamlit
 Community Cloud deployment, set app sharing to **Only specific people can
 view this app**, then add the Alpaca key pair under **Settings → Secrets**:
 
@@ -174,6 +175,11 @@ view this app**, then add the Alpaca key pair under **Settings → Secrets**:
 key = "your Alpaca API key ID"
 secret = "your Alpaca API secret key"
 ```
+
+For ranges ending today, the after-hours table shows the latest reported
+Alpaca SIP minute-bar close, its local timestamp, and the change from the Yahoo
+Finance regular close when available. It updates each minute with a 15-minute
+data delay.
 
 The dashboard checks Alpaca's 15-minute-delayed SIP for selected U.S. stocks
 and ETFs during the overnight session, including the final delayed bars as

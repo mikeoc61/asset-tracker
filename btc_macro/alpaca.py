@@ -53,7 +53,7 @@ def fetch_bars(
         params["page_token"] = token
 
 
-def latest_overnight_bars(
+def latest_session_bars(
     symbols: tuple[str, ...], key: str, secret: str, opening: datetime, cutoff: datetime,
 ) -> dict[str, tuple[datetime, float]]:
     """Return the most recent reported minute bar per symbol in the session."""

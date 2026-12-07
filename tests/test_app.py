@@ -363,8 +363,10 @@ class CustomDateRangeAppTests(unittest.TestCase):
         sessions = ((now - timedelta(hours=2), now + timedelta(hours=3)),)
         self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
 
-        with patch("btc_macro.markets.overnight_equity_sessions", return_value=sessions), patch(
-            "btc_macro.alpaca.latest_overnight_bars", return_value={"SPY": (bar_time, 135.0)},
+        with patch("btc_macro.markets.after_hours_equity_sessions", return_value=()), patch(
+            "btc_macro.markets.overnight_equity_sessions", return_value=sessions,
+        ), patch(
+            "btc_macro.alpaca.latest_session_bars", return_value={"SPY": (bar_time, 135.0)},
         ) as quotes:
             self._choose_custom(self.start, self.today, ["SPY", "BTC-USD"])
             self._assert_no_errors()
@@ -398,7 +400,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.quotes.return_value = {"SPY": 130.0}
 
         with patch("btc_macro.markets.overnight_equity_sessions", return_value=sessions), patch(
-            "btc_macro.alpaca.latest_overnight_bars",
+            "btc_macro.alpaca.latest_session_bars",
         ) as alpaca:
             self._choose_custom(self.start, self.today, ["SPY"])
             self._assert_no_errors()
@@ -414,8 +416,10 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
         self.quotes.return_value = {"SPY": 130.0}
 
-        with patch("btc_macro.markets.overnight_equity_sessions", return_value=sessions), patch(
-            "btc_macro.alpaca.latest_overnight_bars", side_effect=requests.Timeout("offline"),
+        with patch("btc_macro.markets.after_hours_equity_sessions", return_value=()), patch(
+            "btc_macro.markets.overnight_equity_sessions", return_value=sessions,
+        ), patch(
+            "btc_macro.alpaca.latest_session_bars", side_effect=requests.Timeout("offline"),
         ) as alpaca:
             self._choose_custom(self.start, self.today, ["SPY"])
             self._assert_no_errors()
@@ -439,6 +443,48 @@ class CustomDateRangeAppTests(unittest.TestCase):
             spec, after_outage = self._chart_data()
             pd.testing.assert_frame_equal(after_outage, recovered)
             self.assertIn("OvernightEpoch", json.dumps(spec))
+
+    def test_after_hours_shows_delayed_prices_beside_the_regular_close(self):
+        from btc_macro.markets import EASTERN
+
+        now = datetime.now(EASTERN)
+        frozen_now = now.replace(hour=17, minute=0, second=0, microsecond=0)
+        opening = frozen_now - timedelta(minutes=30)
+        closing = frozen_now + timedelta(hours=1)
+        bar_time = pd.Timestamp(frozen_now - timedelta(minutes=20))
+        self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+        self.daily_prices.return_value = {"SPY": 120.0}
+        self.quotes.return_value = {"SPY": 120.0}
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return frozen_now.astimezone(tz) if tz else frozen_now.replace(tzinfo=None)
+
+        with patch("btc_macro.markets.after_hours_equity_sessions", return_value=((opening, closing),)), patch(
+            "btc_macro.markets.overnight_equity_sessions", return_value=(),
+        ), patch(
+            "btc_macro.alpaca.latest_session_bars", return_value={"SPY": (bar_time, 126.0)},
+        ) as quotes, patch("datetime.datetime", FrozenDateTime):
+            self._choose_custom(self.start, frozen_now.astimezone(tzlocal.get_localzone()).date(), ["SPY"])
+            self._assert_no_errors()
+            self.assertTrue(any("after-hours (SPY) · 🟢 Open" in c.value for c in self.app.caption))
+            self.assertIn("After-hours prices · Alpaca SIP · 15 min delayed", [c.value for c in self.app.caption])
+            table = self.app.dataframe[0].value
+            self.assertEqual(table.iloc[0]["Regular close"], 120.0)
+            self.assertEqual(table.iloc[0]["After-hours price"], 126.0)
+            self.assertAlmostEqual(table.iloc[0]["Since close"], 5.0)
+            self.assertEqual(quotes.call_args.args[3], opening)
+            self.assertLessEqual(quotes.call_args.args[4], frozen_now - timedelta(minutes=15))
+            _, data = self._chart_data()
+            self.assertAlmostEqual(data["Value"].iloc[-1], 20.0)
+
+            quotes.reset_mock()
+            self.app.date_input(key="custom_end").set_value(self.end)
+            self.app.button[0].click().run()
+            self._assert_no_errors()
+            self.assertFalse(any("After-hours prices" in c.value for c in self.app.caption))
+            quotes.assert_not_called()
 
     def test_switching_back_to_a_preset_restores_today_end(self):
         self._choose_custom(self.start, self.end)

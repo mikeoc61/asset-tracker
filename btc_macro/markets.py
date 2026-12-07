@@ -63,6 +63,18 @@ def session_status(calendar_name: str, now: datetime) -> str:
 
 
 @lru_cache(maxsize=32)
+def after_hours_equity_sessions(eastern_date: date) -> tuple[tuple[datetime, datetime], ...]:
+    """Return NYSE Arca late sessions, including scheduled early-close days."""
+    sessions = []
+    for _, core_close in _sessions("NYSE", eastern_date):
+        opening = core_close.tz_convert(EASTERN)
+        closing_hour = 17 if opening.time() < time(16) else 20
+        closing = datetime.combine(opening.date(), time(closing_hour), EASTERN)
+        sessions.append((opening, closing))
+    return tuple(sessions)
+
+
+@lru_cache(maxsize=32)
 def overnight_equity_sessions(eastern_date: date) -> tuple[tuple[datetime, datetime], ...]:
     """Return the exchange night session preceding each U.S. trading day."""
     sessions = []
