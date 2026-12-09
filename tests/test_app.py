@@ -402,6 +402,47 @@ class CustomDateRangeAppTests(unittest.TestCase):
             fetch.assert_not_called()
             self.assertNotIn("PreOpenEpoch", json.dumps(self._chart_data()[0]))
 
+    def test_pre_market_markers_retire_per_ticker_after_open(self):
+        from btc_macro.markets import EASTERN
+
+        now = datetime(2026, 12, 9, 9, 33, tzinfo=EASTERN)
+        bar_time = pd.Timestamp(now - timedelta(minutes=20))
+        bars = {"SPY": (bar_time, 130.0), "QQQ": (bar_time, 110.0)}
+        self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+        self.quotes.return_value = {"SPY": 131.0}
+
+        def history(tickers, starting_date, *, ending_date):
+            data = self._history(tickers, starting_date, ending_date=ending_date)
+            return data.loc[data.index < pd.Timestamp(now.date())]
+
+        self.download.side_effect = history
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+        with patch("tzlocal.get_localzone", return_value=EASTERN), patch(
+            "datetime.datetime", FrozenDateTime,
+        ), patch("btc_macro.alpaca.latest_session_bars", return_value=bars):
+            self._choose_custom(now.date() - timedelta(days=7), now.date(), ["SPY", "QQQ"])
+            self._assert_no_errors()
+            spec, _ = self._chart_data()
+            triangle = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == "triangle-up")
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            dataset = next(data for data in proto.datasets if data.name == triangle["data"]["name"])
+            points = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
+            self.assertEqual(points["Asset"].tolist(), ["QQQ"])
+
+            # Even a regular quote matching the pre-market price retires the marker.
+            self.quotes.return_value = {"QQQ": 110.0}
+            st.cache_data.clear()
+            self.app.run()
+            self._assert_no_errors()
+            spec, _ = self._chart_data()
+            self.assertNotIn("PreOpenEpoch", json.dumps(spec))
+            self.assertFalse(any("Triangles show" in c.value for c in self.app.caption))
+
     def test_overnight_sip_quote_appears_in_hover_for_current_range_only(self):
         now = datetime.now(tzlocal.get_localzone())
         bar_time = now - timedelta(minutes=40)

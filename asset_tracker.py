@@ -315,7 +315,7 @@ extended_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if no
 alpaca_enabled = bool(extended_tickers and alpaca_key and alpaca_secret)
 
 
-def read_pre_open_bars(now: datetime, eastern_date):
+def read_pre_open_bars(now: datetime, eastern_date: date, regular_prices: dict[str, float]):
     # Let the final delayed overnight bars arrive before switching to pre-market.
     for session, sessions in (
         ("overnight", overnight_equity_sessions(eastern_date)),
@@ -323,7 +323,13 @@ def read_pre_open_bars(now: datetime, eastern_date):
     ):
         for opening, closing in sessions:
             if opening <= now < closing + SIP_DELAY:
+                # During the SIP delay, keep triangles only for tickers still awaiting a regular price.
+                after_open = session == "pre-market" and now >= closing
+                if after_open and all(ticker in regular_prices for ticker in extended_tickers):
+                    return (None, {}, {}), None
                 bars, note = read_session_bars(now, opening, closing, session)
+                if after_open:
+                    bars = {ticker: bar for ticker, bar in bars.items() if ticker not in regular_prices}
                 closes = {}
                 if session == "pre-market" and bars:
                     previous_day = previous_equity_trading_day(opening.date())
@@ -513,7 +519,7 @@ def monitor_market():
         after_hours_quotes, note = read_after_hours_quotes(now, after_hours)
         if note:
             status_block.caption(f"After-hours · {note}")
-        pre_open, note = read_pre_open_bars(now, eastern_date)
+        pre_open, note = read_pre_open_bars(now, eastern_date, displayed_today_prices or {})
         if note:
             status_block.caption(note)
 
@@ -572,7 +578,7 @@ def render_comparison():
                 now = datetime.now(local_tz)
                 eastern_date = now.astimezone(EASTERN).date()
                 after_hours_quotes, _ = read_after_hours_quotes(now, after_hours_equity_sessions(eastern_date))
-                pre_open, _ = read_pre_open_bars(now, eastern_date)
+                pre_open, _ = read_pre_open_bars(now, eastern_date, current_prices)
             if current_prices:
                 filtered_data = apply_current_prices(
                     filtered_data.reindex(columns=selected_assets), current_prices, local_today,

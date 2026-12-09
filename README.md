@@ -186,8 +186,10 @@ The dashboard checks Alpaca's 15-minute-delayed SIP for selected U.S. stocks
 and ETFs overnight and during pre-market trading. Circles mark overnight
 prices. Triangles mark pre-market prices from 4 a.m. Eastern to the scheduled
 regular open on NYSE trading days. With the delay, the chart switches from
-overnight to pre-market at 4:15 a.m. Eastern and normally removes pre-market
-markers at 9:45 a.m. Hover over a marker or its normalized endpoint label
+overnight to pre-market at 4:15 a.m. Eastern. After the regular open, each
+triangle disappears as soon as that ticker has a regular-session price.
+Remaining triangles expire 15 minutes after the open, normally at 9:45 a.m.
+Hover over a marker or its normalized endpoint label
 to see the source, price, local timestamp, and age. Pre-market tooltips show
 the percentage move from the previous NYSE trading day's regular close when
 available, even if that day falls outside the selected range.
