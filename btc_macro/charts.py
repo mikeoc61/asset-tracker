@@ -1,7 +1,5 @@
 """Altair charts for comparing asset prices and normalized returns."""
 
-from datetime import datetime
-
 import altair as alt
 import pandas as pd
 
@@ -10,7 +8,7 @@ from btc_macro.transforms import to_chart_frame
 
 def _overnight_tooltip(*, normalized: bool = False) -> alt.ExprRef:
     age = "max(0, floor((now() - datum.OvernightEpoch) / 60000))"
-    chart_value = "'% Change': format(datum.Value, '+.2f'), " if normalized else ""
+    chart_value = "'Overnight % Change': format(datum.OvernightValue, '+.2f'), " if normalized else ""
     basic = (
         "{'Ticker': datum.Asset, 'Latest observation': timeFormat(datum.Date, '%b %d, %Y'), "
         "'% Change': format(datum.Value, '+.2f')}"
@@ -67,20 +65,22 @@ def build_comparison_chart(
     weekly_sma_data: pd.DataFrame | None = None,
     swing_lows: pd.DataFrame | None = None,
     fibonacci_levels: pd.DataFrame | None = None,
-    overnight_bars: dict[str, tuple[datetime, float]] | None = None,
+    overnight_points: pd.DataFrame | None = None,
     after_hours_points: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
     has_after_hours = after_hours_points is not None and not after_hours_points.empty
+    has_overnight = overnight_points is not None and not overnight_points.empty
+    extended_points = [points for points in (after_hours_points, overnight_points)
+                       if points is not None and not points.empty]
     hover = alt.selection_point(fields=["Asset"], on="mouseover", clear="mouseout")
     single_price_chart = not is_normalized and prices.shape[1] == 1
 
     y_domain = None
     if is_normalized:
-        values = chart_df["Value"]
-        if has_after_hours:
-            values = pd.concat([values, after_hours_points["Value"]], ignore_index=True)
+        values = pd.concat([chart_df["Value"], *(points["Value"] for points in extended_points)],
+                           ignore_index=True)
         values = pd.to_numeric(values, errors="coerce").dropna()
         if not values.empty:
             low, high = float(values.min()), float(values.max())
@@ -112,20 +112,22 @@ def build_comparison_chart(
         .sort_values(ascending=False)
         .index.tolist()
     )
+    for points in extended_points:
+        legend_order.extend(ticker for ticker in points["Asset"].unique() if ticker not in legend_order)
     x_scale = alt.Scale()
     labels = pd.DataFrame()
     if is_normalized and y_domain:
         labels = _endpoint_labels(chart_df, y_domain)
         first_date, last_date = chart_df["Date"].min(), chart_df["Date"].max()
-        if has_after_hours:
-            first_date = min(first_date, after_hours_points["Date"].min())
-            last_date = max(last_date, after_hours_points["Date"].max())
+        for points in extended_points:
+            first_date = min(first_date, points["Date"].min())
+            last_date = max(last_date, points["Date"].max())
         if first_date == last_date:
             first_date -= pd.Timedelta(days=1)
         date_span = max(last_date - first_date, pd.Timedelta(days=1))
         # Reserve pixels for text, rather than a fraction of the date range.
         # Vega's width signal keeps this allowance compact as Streamlit resizes.
-        text_width = min(float(labels["Label"].str.len().max()) * 6.5, 140)
+        text_width = min(float(labels["Label"].str.len().max()) * 6.5, 140) if not labels.empty else 0
         reserved_pixels = text_width + 28
         last_ms = f"toNumber(toDate('{last_date.isoformat()}'))"
         span_ms = date_span.total_seconds() * 1000
@@ -253,24 +255,11 @@ def build_comparison_chart(
                 x=alt.X("End:T", title="Date"), text="RatioLabel:N",
             ),
         ])
-    overnight_details = pd.DataFrame([
-        {
-            "Asset": ticker,
-            "OvernightPrice": price,
-            "OvernightTime": f"{timestamp:%b %d, %H:%M %Z}",
-            "OvernightEpoch": timestamp.timestamp() * 1000,
-        }
-        for ticker, (timestamp, price) in (overnight_bars or {}).items()
-    ])
-    if not overnight_details.empty:
-        overnight_points = (
-            chart_df.dropna(subset=["Value"]).sort_values("Date")
-            .drop_duplicates("Asset", keep="last").merge(overnight_details, on="Asset")
-        )
+    if has_overnight:
         layers.append(
             alt.Chart(overnight_points)
             .mark_point(
-                filled=True, size=65,
+                shape="circle", filled=True, size=65,
                 tooltip=_overnight_tooltip(normalized=is_normalized),
             )
             .encode(x=alt.X("Date:T", title="Date", scale=x_scale), y=y_axis, color=color)
@@ -295,7 +284,10 @@ def build_comparison_chart(
                 )
             )
             endpoint_rows = (
-                labels if overnight_details.empty else labels.merge(overnight_details, on="Asset", how="left")
+                labels.merge(
+                    overnight_points[["Asset", "OvernightPrice", "OvernightTime", "OvernightEpoch", "OvernightValue"]],
+                    on="Asset", how="left",
+                ) if has_overnight else labels
             )
             endpoint_text = (
                 alt.Chart(endpoint_rows)
@@ -308,7 +300,7 @@ def build_comparison_chart(
                     opacity=alt.condition(hover, alt.value(1.0), alt.value(0.4)),
                 )
             )
-            if overnight_details.empty:
+            if not has_overnight:
                 endpoint_text = endpoint_text.encode(
                     tooltip=[
                         alt.Tooltip("Asset:N", title="Ticker"),

@@ -143,7 +143,10 @@ def get_current_prices(tickers_key: tuple[str, ...], as_of: date, timezone: str)
 
 
 @st.cache_data(ttl=295, show_spinner=False)
-def get_current_daily_prices(tickers_key: tuple[str, ...], as_of: date) -> dict[str, float]:
+def get_current_daily_prices(
+    tickers_key: tuple[str, ...], as_of: date, *, after_close: bool = False,
+) -> dict[str, float]:
+    """Cache post-close prices separately from any earlier partial daily bars."""
     return fetch_current_daily_prices(list(tickers_key), as_of)
 
 
@@ -348,9 +351,8 @@ def read_session_bars(
 def read_after_hours_quotes(
     now: datetime, sessions,
 ) -> tuple[dict[str, tuple[datetime, float, float | None]], str | None]:
-    eastern_date = now.astimezone(EASTERN).date()
-    for opening, closing in sessions:
-        if opening.date() == eastern_date and opening <= now:
+    for opening, closing in reversed(sessions):
+        if opening.astimezone(local_tz).date() == local_today and opening <= now:
             break
     else:
         return {}, None
@@ -359,7 +361,7 @@ def read_after_hours_quotes(
     if not bars:
         return {}, note
 
-    closes = get_current_daily_prices(tuple(sorted(bars)), eastern_date)
+    closes = get_current_daily_prices(tuple(sorted(bars)), opening.date(), after_close=True)
     return {
         ticker: (timestamp, price, closes.get(ticker))
         for ticker, (timestamp, price) in bars.items()
@@ -378,7 +380,8 @@ def after_hours_chart_points(
         local_time = timestamp.astimezone(local_tz)
         if not start_date <= local_time.date() <= end_date:
             continue
-        baseline = prices[ticker].dropna().iloc[0] if normalized else None
+        observations = prices[ticker].dropna()
+        baseline = observations.iloc[0] if not observations.empty else close
         if normalized and not baseline:
             continue
         rows.append({
@@ -394,13 +397,31 @@ def after_hours_chart_points(
     return pd.DataFrame(rows)
 
 
-def apply_overnight_quotes(
-    prices: dict[str, float], bars: dict[str, tuple[datetime, float]],
-) -> dict[str, float]:
-    return prices | {
-        ticker: price for ticker, (timestamp, price) in bars.items()
-        if timestamp.astimezone(local_tz).date() == local_today
-    }
+def overnight_chart_points(
+    bars: dict[str, tuple[datetime, float]], prices: pd.DataFrame, normalized: bool,
+) -> pd.DataFrame:
+    rows = []
+    for ticker, (timestamp, price) in bars.items():
+        if ticker not in prices:
+            continue
+        local_time = timestamp.astimezone(local_tz)
+        if not start_date <= local_time.date() <= end_date:
+            continue
+        observations = prices[ticker].dropna()
+        baseline = observations.iloc[0] if not observations.empty else price
+        if normalized and not baseline:
+            continue
+        value = (price / baseline - 1) * 100 if normalized else price
+        rows.append({
+            "Asset": ticker,
+            "Date": pd.Timestamp(local_time.date()),
+            "Value": value,
+            "OvernightPrice": price,
+            "OvernightTime": f"{local_time:%b %d, %H:%M %Z}",
+            "OvernightEpoch": timestamp.timestamp() * 1000,
+            "OvernightValue": value,
+        })
+    return pd.DataFrame(rows)
 
 
 def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[str, float]:
@@ -420,6 +441,15 @@ def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[st
     history = history | (history_prices or {})
     st.session_state.today_prices = (scope, intraday, daily, history)
     reported = history | daily | intraday
+
+    if overnight_tickers:
+        now = datetime.now(local_tz)
+        for closing, _ in reversed(after_hours_equity_sessions(now.astimezone(EASTERN).date())):
+            if closing <= now and closing.astimezone(local_tz).date() == local_today:
+                reported |= get_current_daily_prices(
+                    tuple(sorted(overnight_tickers)), closing.date(), after_close=True,
+                )
+                break
     return {ticker: reported[ticker] for ticker in tickers_key if ticker in reported}
 
 
@@ -470,7 +500,7 @@ def monitor_market():
             status_block.caption(note)
 
     if displayed_today_prices is not None and (
-        apply_overnight_quotes(read_today_prices(), bars) != displayed_today_prices
+        read_today_prices() != displayed_today_prices
         or bars != displayed_overnight_bars
         or after_hours_quotes != displayed_after_hours_quotes
     ):
@@ -507,7 +537,7 @@ def render_comparison():
             data = pd.DataFrame(index=pd.DatetimeIndex([]), columns=selected_assets, dtype=float)
 
         # Align downloaded observations and remove assets with no usable data.
-        filtered_data, all_nan_assets = prepare_price_data(
+        filtered_data, _ = prepare_price_data(
             data.loc[data.index >= start_date.isoformat()],
             selected_assets,
             start_date,
@@ -526,12 +556,24 @@ def render_comparison():
                 after_hours_quotes, _ = read_after_hours_quotes(now, after_hours_equity_sessions(eastern_date))
                 sessions = overnight_equity_sessions(eastern_date)
                 bars, _ = read_overnight_bars(now, sessions)
-                current_prices = apply_overnight_quotes(current_prices, bars)
             if current_prices:
                 filtered_data = apply_current_prices(
                     filtered_data.reindex(columns=selected_assets), current_prices, local_today,
                 ).dropna(axis="columns", how="all")
-                all_nan_assets = [ticker for ticker in selected_assets if ticker not in filtered_data]
+
+        prices_with_selected = filtered_data.reindex(columns=selected_assets)
+        overnight_points = overnight_chart_points(bars, prices_with_selected, is_norm)
+        after_hours_points = after_hours_chart_points(after_hours_quotes, prices_with_selected, is_norm)
+        chart_dates = filtered_data.index
+        plotted_assets = set(filtered_data.columns)
+        for points in (after_hours_points, overnight_points):
+            if not points.empty:
+                chart_dates = chart_dates.union(pd.DatetimeIndex(points["Date"]))
+                plotted_assets.update(points["Asset"])
+        all_nan_assets = [ticker for ticker in selected_assets if ticker not in plotted_assets]
+        filtered_data = filtered_data.reindex(
+            index=chart_dates, columns=[ticker for ticker in selected_assets if ticker in plotted_assets],
+        )
 
         if filtered_data.empty and download_error is not None:
             st.error(f"Download failed: {download_error}")
@@ -614,13 +656,9 @@ def render_comparison():
                         levels = levels.loc[levels["Ratio"] > 1]
                     overlays["fibonacci_levels"] = levels
 
-        after_hours_points = after_hours_chart_points(after_hours_quotes, filtered_data, is_norm)
         chart = build_comparison_chart(
             chart_data, is_norm, days_back,
-            overnight_bars={
-                ticker: (timestamp.astimezone(local_tz), price)
-                for ticker, (timestamp, price) in bars.items()
-            },
+            overnight_points=overnight_points,
             after_hours_points=after_hours_points,
             **overlays,
         )
@@ -630,6 +668,8 @@ def render_comparison():
     chart_ph.altair_chart(chart, width="stretch")
     if not after_hours_points.empty:
         st.caption("Diamonds show after-hours prices · Alpaca SIP · 15 min delayed")
+    if not overnight_points.empty:
+        st.caption("Circles show overnight prices · Alpaca SIP · 15 min delayed")
     if "^TNX" in selected_assets:
         st.caption("^TNX tracks the 10-year Treasury yield (%). Its normalized change is a relative change in yield, not a bond investment return.")
     if show_sma:

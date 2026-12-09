@@ -184,11 +184,12 @@ data delay.
 
 The dashboard checks Alpaca's 15-minute-delayed SIP for selected U.S. stocks
 and ETFs during the overnight session, including the final delayed bars as
-they arrive. Hover over an overnight point or its endpoint label to see the
-source, overnight price, local timestamp, and age.
-Bars timestamped on the dashboard's current date can update the chart's
-current-day point. Historical prices and indicator calculations still use
-Yahoo Finance data. Without both keys, the chart uses Yahoo Finance.
+they arrive. Circles mark overnight prices. Hover over a circle or its
+endpoint label to see the source, overnight price, local timestamp, and age.
+The main line keeps the regular close, and both extended-hours markers use
+the same starting price as the line in Normalized % Change mode. Historical
+prices and indicator calculations use Yahoo Finance data. Without both keys,
+the chart uses Yahoo Finance.
 If Alpaca is unavailable during an overnight session, the chart keeps any
 bars already received for that session with their original timestamps.
 Tickers without a bar continue to use Yahoo Finance while the app retries

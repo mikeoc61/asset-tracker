@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyarrow.ipc as ipc
@@ -382,8 +383,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
                 self.assertIn("Alpaca SIP overnight · 15 min delayed", tooltip)
                 self.assertIn("Older bar", tooltip)
                 self.assertIn("datum.OvernightTime", tooltip)
-            expected = 35.0 if bar_time.date() == self.today else 20.0
-            self.assertAlmostEqual(data[data["Asset"] == "SPY"]["Value"].iloc[-1], expected)
+            self.assertAlmostEqual(data[data["Asset"] == "SPY"]["Value"].dropna().iloc[-1], 20.0)
 
             quotes.reset_mock()
             self.app.date_input(key="custom_end").set_value(self.end)
@@ -502,6 +502,46 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self._assert_no_errors()
             self.assertNotIn("AfterHoursPrice", json.dumps(self._chart_data()[0]))
             quotes.assert_not_called()
+
+    def test_extended_hours_markers_use_the_same_baseline_as_the_regular_close(self):
+        from btc_macro.markets import EASTERN
+
+        hawaii = ZoneInfo("Pacific/Honolulu")
+        frozen_now = datetime(2026, 12, 9, 0, 30, tzinfo=EASTERN)
+        local_date = frozen_now.astimezone(hawaii).date()
+        late_open = datetime(2026, 12, 8, 16, tzinfo=EASTERN)
+        night_open = late_open + timedelta(hours=5)
+        late_session = (late_open, late_open + timedelta(hours=4))
+        night_session = (night_open, night_open + timedelta(hours=7))
+        self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+        self.quotes.return_value = {"SPY": 121.50}
+        self.daily_prices.return_value = {"SPY": 120.0}
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return frozen_now.astimezone(tz) if tz else frozen_now.replace(tzinfo=None)
+
+        def fetch_bars(symbols, key, secret, opening, cutoff):
+            price = 118.0 if opening == late_open else 115.0
+            return {"SPY": (pd.Timestamp(opening + timedelta(minutes=20)), price)}
+
+        with patch("tzlocal.get_localzone", return_value=hawaii), patch(
+            "datetime.datetime", FrozenDateTime,
+        ), patch("btc_macro.markets.after_hours_equity_sessions", return_value=(late_session,)), patch(
+            "btc_macro.markets.overnight_equity_sessions", return_value=(night_session,),
+        ), patch("btc_macro.alpaca.latest_session_bars", side_effect=fetch_bars):
+            self._choose_custom(local_date - timedelta(days=7), local_date, ["SPY"])
+            self._assert_no_errors()
+            spec, regular = self._chart_data()
+            self.assertAlmostEqual(regular["Value"].iloc[-1], 20.0)
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            for shape, expected in (("diamond", 18.0), ("circle", 15.0)):
+                layer = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == shape)
+                dataset = next(data for data in proto.datasets if data.name == layer["data"]["name"])
+                point = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas().iloc[0]
+                self.assertAlmostEqual(point["Value"], expected)
+                self.assertEqual(pd.Timestamp(point["Date"]).date(), local_date)
 
     def test_switching_back_to_a_preset_restores_today_end(self):
         self._choose_custom(self.start, self.end)
