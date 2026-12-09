@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from btc_macro.markets import (
     after_hours_equity_sessions,
     overnight_equity_sessions,
+    pre_market_equity_sessions,
     scheduled_status,
     session_status,
 )
@@ -36,6 +37,15 @@ class MarketSessionTests(unittest.TestCase):
             "🟢 Open · Closes Mon Jul 13, 11:00",
         )
         self.assertEqual(session_status("24/7", sunday), "🟢 Open 24/7")
+
+    def test_pre_market_skips_holidays_and_ends_at_regular_open(self):
+        eastern = ZoneInfo("America/New_York")
+        holiday = datetime(2026, 11, 26, 5, tzinfo=eastern)
+        sessions = pre_market_equity_sessions(holiday.date())
+        self.assertEqual(scheduled_status(sessions, holiday), "⚪ Closed · Opens Fri Nov 27, 04:00")
+        opening = holiday.replace(day=27, hour=4)
+        self.assertEqual(scheduled_status(sessions, opening), "🟢 Open · Closes Fri Nov 27, 09:30")
+        self.assertIn("Closed", scheduled_status(sessions, opening.replace(hour=9, minute=30)))
 
     def test_equity_overnight_launch_and_holiday(self):
         sunday = datetime(2026, 12, 6, 16, 0, tzinfo=self.timezone)

@@ -358,6 +358,42 @@ class CustomDateRangeAppTests(unittest.TestCase):
         _, data = self._chart_data()
         self.assertAlmostEqual(data["Value"].iloc[-1], 25.0)
 
+    def test_pre_market_handoff_uses_delayed_bars_without_changing_regular_prices(self):
+        from btc_macro.markets import EASTERN
+
+        now = datetime(2026, 12, 9, 4, 15, tzinfo=EASTERN)
+        opening = now.replace(minute=0)
+        self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+        with patch("tzlocal.get_localzone", return_value=EASTERN), patch(
+            "datetime.datetime", FrozenDateTime,
+        ), patch("btc_macro.alpaca.latest_session_bars", return_value={"SPY": (pd.Timestamp(opening), 135.0)}) as fetch:
+            self._choose_custom(now.date() - timedelta(days=7), now.date(), ["SPY"])
+            self._assert_no_errors()
+            self.assertEqual(fetch.call_args.args[-2:], (opening, opening))
+            spec, regular = self._chart_data()
+            self.assertAlmostEqual(regular["Value"].iloc[-1], 20.0)
+            point = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == "triangle-up")
+            for layer in (point, spec["layer"][-1]):
+                self.assertIn("Alpaca SIP pre-market", layer["mark"]["tooltip"]["expr"])
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            dataset = next(data for data in proto.datasets if data.name == point["data"]["name"])
+            row = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas().iloc[0]
+            self.assertAlmostEqual(row["Value"], 35.0)
+            self.assertEqual(row["PreOpenPrice"], 135.0)
+
+            now = now.replace(hour=9, minute=45)
+            fetch.reset_mock()
+            self.app.run()
+            self._assert_no_errors()
+            fetch.assert_not_called()
+            self.assertNotIn("PreOpenEpoch", json.dumps(self._chart_data()[0]))
+
     def test_overnight_sip_quote_appears_in_hover_for_current_range_only(self):
         now = datetime.now(tzlocal.get_localzone())
         bar_time = now - timedelta(minutes=40)
@@ -382,7 +418,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
                 tooltip = layer["mark"]["tooltip"]["expr"]
                 self.assertIn("Alpaca SIP overnight · 15 min delayed", tooltip)
                 self.assertIn("Older bar", tooltip)
-                self.assertIn("datum.OvernightTime", tooltip)
+                self.assertIn("datum.PreOpenTime", tooltip)
             self.assertAlmostEqual(data[data["Asset"] == "SPY"]["Value"].dropna().iloc[-1], 20.0)
 
             quotes.reset_mock()
@@ -390,7 +426,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self.app.button[0].click().run()
             self._assert_no_errors()
             historical_spec, _ = self._chart_data()
-            self.assertNotIn("OvernightEpoch", json.dumps(historical_spec))
+            self.assertNotIn("PreOpenEpoch", json.dumps(historical_spec))
             quotes.assert_not_called()
 
     def test_missing_alpaca_key_leaves_yahoo_chart_available(self):
@@ -407,7 +443,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             alpaca.assert_not_called()
             spec, data = self._chart_data()
             self.assertAlmostEqual(data["Value"].iloc[-1], 30.0)
-            self.assertNotIn("OvernightEpoch", json.dumps(spec))
+            self.assertNotIn("PreOpenEpoch", json.dumps(spec))
 
     def test_alpaca_outage_falls_back_to_yahoo_and_preserves_an_existing_overnight_bar(self):
         now = datetime.now(tzlocal.get_localzone())
@@ -426,7 +462,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self.assertIn("Alpaca data is temporarily unavailable.", [c.value for c in self.app.caption])
             spec, data = self._chart_data()
             self.assertAlmostEqual(data["Value"].iloc[-1], 30.0)
-            self.assertNotIn("OvernightEpoch", json.dumps(spec))
+            self.assertNotIn("PreOpenEpoch", json.dumps(spec))
 
             alpaca.side_effect = None
             alpaca.return_value = {"SPY": (bar_time, 135.0)}
@@ -434,7 +470,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self.app.run()
             self._assert_no_errors()
             spec, recovered = self._chart_data()
-            self.assertIn("OvernightEpoch", json.dumps(spec))
+            self.assertIn("PreOpenEpoch", json.dumps(spec))
 
             alpaca.side_effect = requests.Timeout("offline again")
             st.cache_data.clear()
@@ -442,7 +478,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self._assert_no_errors()
             spec, after_outage = self._chart_data()
             pd.testing.assert_frame_equal(after_outage, recovered)
-            self.assertIn("OvernightEpoch", json.dumps(spec))
+            self.assertIn("PreOpenEpoch", json.dumps(spec))
 
     def test_after_hours_plots_delayed_prices_with_the_move_since_close(self):
         from btc_macro.markets import EASTERN

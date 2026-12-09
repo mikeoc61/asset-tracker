@@ -38,6 +38,7 @@ from btc_macro.markets import (
     after_hours_equity_sessions,
     market_for_instrument,
     overnight_equity_sessions,
+    pre_market_equity_sessions,
     scheduled_status,
     session_status,
 )
@@ -309,15 +310,21 @@ for ticker in selected_assets:
     markets.setdefault(market, []).append(ticker)
 mutual_funds = markets.get(MUTUAL_FUNDS, [])
 intraday_tickers = tuple(ticker for ticker in tickers_key if ticker not in mutual_funds)
-overnight_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if not ticker.startswith("^"))
-alpaca_enabled = bool(overnight_tickers and alpaca_key and alpaca_secret)
+extended_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if not ticker.startswith("^"))
+alpaca_enabled = bool(extended_tickers and alpaca_key and alpaca_secret)
 
 
-def read_overnight_bars(now: datetime, sessions) -> tuple[dict[str, tuple[datetime, float]], str | None]:
-    for opening, closing in sessions:
-        if opening <= now < closing + SIP_DELAY:
-            return read_session_bars(now, opening, closing, "overnight")
-    return {}, None
+def read_pre_open_bars(now: datetime, eastern_date):
+    # Let the final delayed overnight bars arrive before switching to pre-market.
+    for session, sessions in (
+        ("overnight", overnight_equity_sessions(eastern_date)),
+        ("pre-market", pre_market_equity_sessions(eastern_date)),
+    ):
+        for opening, closing in sessions:
+            if opening <= now < closing + SIP_DELAY:
+                bars, note = read_session_bars(now, opening, closing, session)
+                return (session, bars), note
+    return (None, {}), None
 
 
 def read_session_bars(
@@ -334,13 +341,13 @@ def read_session_bars(
     previous_opening, previous_bars = st.session_state.get(state_key, (None, {}))
     bars = previous_bars.copy() if previous_opening == opening else {}
     latest = get_session_bars(
-        tuple(sorted(overnight_tickers)), alpaca_key, alpaca_secret, opening, cutoff,
+        tuple(sorted(extended_tickers)), alpaca_key, alpaca_secret, opening, cutoff,
     )
     for ticker, bar in (latest or {}).items():
         if ticker not in bars or bar[0] >= bars[ticker][0]:
             bars[ticker] = bar
     st.session_state[state_key] = (opening, bars)
-    selected = {ticker: bars[ticker] for ticker in overnight_tickers if ticker in bars}
+    selected = {ticker: bars[ticker] for ticker in extended_tickers if ticker in bars}
     if latest is None:
         return selected, "Alpaca data is temporarily unavailable."
     if not selected:
@@ -397,7 +404,7 @@ def after_hours_chart_points(
     return pd.DataFrame(rows)
 
 
-def overnight_chart_points(
+def pre_open_chart_points(
     bars: dict[str, tuple[datetime, float]], prices: pd.DataFrame, normalized: bool,
 ) -> pd.DataFrame:
     rows = []
@@ -416,10 +423,10 @@ def overnight_chart_points(
             "Asset": ticker,
             "Date": pd.Timestamp(local_time.date()),
             "Value": value,
-            "OvernightPrice": price,
-            "OvernightTime": f"{local_time:%b %d, %H:%M %Z}",
-            "OvernightEpoch": timestamp.timestamp() * 1000,
-            "OvernightValue": value,
+            "PreOpenPrice": price,
+            "PreOpenTime": f"{local_time:%b %d, %H:%M %Z}",
+            "PreOpenEpoch": timestamp.timestamp() * 1000,
+            "PreOpenValue": value,
         })
     return pd.DataFrame(rows)
 
@@ -442,12 +449,12 @@ def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[st
     st.session_state.today_prices = (scope, intraday, daily, history)
     reported = history | daily | intraday
 
-    if overnight_tickers:
+    if extended_tickers:
         now = datetime.now(local_tz)
         for closing, _ in reversed(after_hours_equity_sessions(now.astimezone(EASTERN).date())):
             if closing <= now and closing.astimezone(local_tz).date() == local_today:
                 reported |= get_current_daily_prices(
-                    tuple(sorted(overnight_tickers)), closing.date(), after_close=True,
+                    tuple(sorted(extended_tickers)), closing.date(), after_close=True,
                 )
                 break
     return {ticker: reported[ticker] for ticker in tickers_key if ticker in reported}
@@ -456,7 +463,7 @@ def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[st
 # The monitor's initial render precedes the chart. Its timer compares against
 # the prices plotted by the most recent full run.
 displayed_today_prices: dict[str, float] | None = None
-displayed_overnight_bars: dict[str, tuple[datetime, float]] = {}
+displayed_pre_open = (None, {})
 displayed_after_hours_quotes: dict[str, tuple[datetime, float, float | None]] = {}
 
 
@@ -473,35 +480,37 @@ def monitor_market():
     for (name, calendar), symbols in markets.items():
         tickers = ", ".join(symbols)
         if calendar:
-            session = " regular session" if (name, calendar) == US_EQUITIES and overnight_tickers else ""
+            session = " regular session" if (name, calendar) == US_EQUITIES and extended_tickers else ""
             lines.append(f"{name} ({tickers}){session} · {session_status(calendar, now)}")
         elif (name, calendar) == MUTUAL_FUNDS:
             lines.append(f"{name} ({tickers}) · Priced once per business day")
         else:
             lines.append(f"{name} · {tickers}")
     eastern_date = now.astimezone(EASTERN).date()
-    after_hours = after_hours_equity_sessions(eastern_date) if overnight_tickers else ()
-    sessions = overnight_equity_sessions(eastern_date) if overnight_tickers else ()
-    if overnight_tickers:
-        tickers = ", ".join(overnight_tickers)
+    after_hours = after_hours_equity_sessions(eastern_date) if extended_tickers else ()
+    sessions = overnight_equity_sessions(eastern_date) if extended_tickers else ()
+    if extended_tickers:
+        tickers = ", ".join(extended_tickers)
+        early = pre_market_equity_sessions(eastern_date)
+        lines.append(f"U.S. equities pre-market ({tickers}) · {scheduled_status(early, now)}")
         lines.append(f"U.S. equities after-hours ({tickers}) · {scheduled_status(after_hours, now)}")
         if sessions:
             lines.append(f"U.S. equities overnight ({tickers}) · {scheduled_status(sessions, now)}")
     status_block.caption("  \n".join(lines))
 
-    bars = {}
+    pre_open = (None, {})
     after_hours_quotes = {}
     if end_date == local_today and alpaca_enabled:
         after_hours_quotes, note = read_after_hours_quotes(now, after_hours)
         if note:
             status_block.caption(f"After-hours · {note}")
-        bars, note = read_overnight_bars(now, sessions)
+        pre_open, note = read_pre_open_bars(now, eastern_date)
         if note:
             status_block.caption(note)
 
     if displayed_today_prices is not None and (
         read_today_prices() != displayed_today_prices
-        or bars != displayed_overnight_bars
+        or pre_open != displayed_pre_open
         or after_hours_quotes != displayed_after_hours_quotes
     ):
         st.rerun()
@@ -544,7 +553,7 @@ def render_comparison():
             end_date,
         )
         current_prices = None
-        bars = {}
+        pre_open = (None, {})
         after_hours_quotes = {}
         if end_date == local_today:
             today_index = pd.Timestamp(local_today)
@@ -554,19 +563,19 @@ def render_comparison():
                 now = datetime.now(local_tz)
                 eastern_date = now.astimezone(EASTERN).date()
                 after_hours_quotes, _ = read_after_hours_quotes(now, after_hours_equity_sessions(eastern_date))
-                sessions = overnight_equity_sessions(eastern_date)
-                bars, _ = read_overnight_bars(now, sessions)
+                pre_open, _ = read_pre_open_bars(now, eastern_date)
             if current_prices:
                 filtered_data = apply_current_prices(
                     filtered_data.reindex(columns=selected_assets), current_prices, local_today,
                 ).dropna(axis="columns", how="all")
 
         prices_with_selected = filtered_data.reindex(columns=selected_assets)
-        overnight_points = overnight_chart_points(bars, prices_with_selected, is_norm)
+        session, bars = pre_open
+        pre_open_points = pre_open_chart_points(bars, prices_with_selected, is_norm)
         after_hours_points = after_hours_chart_points(after_hours_quotes, prices_with_selected, is_norm)
         chart_dates = filtered_data.index
         plotted_assets = set(filtered_data.columns)
-        for points in (after_hours_points, overnight_points):
+        for points in (after_hours_points, pre_open_points):
             if not points.empty:
                 chart_dates = chart_dates.union(pd.DatetimeIndex(points["Date"]))
                 plotted_assets.update(points["Asset"])
@@ -577,7 +586,7 @@ def render_comparison():
 
         if filtered_data.empty and download_error is not None:
             st.error(f"Download failed: {download_error}")
-            return current_prices, bars, after_hours_quotes
+            return current_prices, pre_open, after_hours_quotes
 
         if all_nan_assets:
             st.warning(
@@ -587,7 +596,7 @@ def render_comparison():
         # Final guard: stop if nothing remains
         if filtered_data.empty:
             st.error("No valid price data available for the selected assets and date range.")
-            return current_prices, bars, after_hours_quotes
+            return current_prices, pre_open, after_hours_quotes
 
         selected_assets = filtered_data.columns.tolist()
 
@@ -658,7 +667,8 @@ def render_comparison():
 
         chart = build_comparison_chart(
             chart_data, is_norm, days_back,
-            overnight_points=overnight_points,
+            pre_open_points=pre_open_points,
+            pre_open_session=session,
             after_hours_points=after_hours_points,
             **overlays,
         )
@@ -668,8 +678,9 @@ def render_comparison():
     chart_ph.altair_chart(chart, width="stretch")
     if not after_hours_points.empty:
         st.caption("Diamonds show after-hours prices · Alpaca SIP · 15 min delayed")
-    if not overnight_points.empty:
-        st.caption("Circles show overnight prices · Alpaca SIP · 15 min delayed")
+    if not pre_open_points.empty:
+        markers = "Triangles" if session == "pre-market" else "Circles"
+        st.caption(f"{markers} show {session} prices · Alpaca SIP · 15 min delayed")
     if "^TNX" in selected_assets:
         st.caption("^TNX tracks the 10-year Treasury yield (%). Its normalized change is a relative change in yield, not a bond investment return.")
     if show_sma:
@@ -708,9 +719,9 @@ def render_comparison():
         st.caption(f"Checks prices every minute and redraws the chart when a price changes{update_note}")
     st.caption(f"**Chart refreshed:** {datetime.now(local_tz).strftime('%Y-%m-%d %H:%M:%S')} {local_tz}")
     st.caption(f"**Requested date range:** {start_date.isoformat()} to {end_date.isoformat()}")
-    return current_prices, bars, after_hours_quotes
+    return current_prices, pre_open, after_hours_quotes
 
 
 with market_status_column:
     monitor_market()
-displayed_today_prices, displayed_overnight_bars, displayed_after_hours_quotes = render_comparison()
+displayed_today_prices, displayed_pre_open, displayed_after_hours_quotes = render_comparison()

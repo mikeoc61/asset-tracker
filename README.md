@@ -162,9 +162,9 @@ clearing the application cache alone does not necessarily restart the process.
   server's timezone as a fallback.
 - Market data is provided for informational and visualization purposes.
 
-### Alpaca after-hours and overnight prices
+### Alpaca pre-market, after-hours, and overnight prices
 
-The dashboard shows regular, after-hours, and exchange overnight schedules for
+The dashboard shows pre-market, regular, after-hours, and exchange overnight schedules for
 U.S. equities. The after-hours schedule follows NYSE Arca's late session.
 To enable delayed Alpaca prices on a private Streamlit
 Community Cloud deployment, set app sharing to **Only specific people can
@@ -183,14 +183,17 @@ when available. The chart checks for updates every minute, with a 15-minute
 data delay.
 
 The dashboard checks Alpaca's 15-minute-delayed SIP for selected U.S. stocks
-and ETFs during the overnight session, including the final delayed bars as
-they arrive. Circles mark overnight prices. Hover over a circle or its
-endpoint label to see the source, overnight price, local timestamp, and age.
-The main line keeps the regular close, and both extended-hours markers use
+and ETFs overnight and during pre-market trading. Circles mark overnight
+prices. Triangles mark pre-market prices from 4 a.m. Eastern to the scheduled
+regular open on NYSE trading days. With the delay, the chart switches from
+overnight to pre-market at 4:15 a.m. Eastern and normally removes pre-market
+markers at 9:45 a.m. Hover over a marker or its normalized endpoint label
+to see the source, price, local timestamp, and age.
+The main line keeps the regular close, and all extended-hours markers use
 the same starting price as the line in Normalized % Change mode. Historical
 prices and indicator calculations use Yahoo Finance data. Without both keys,
 the chart uses Yahoo Finance.
-If Alpaca is unavailable during an overnight session, the chart keeps any
+If Alpaca is unavailable during an extended-hours session, the chart keeps any
 bars already received for that session with their original timestamps.
 Tickers without a bar continue to use Yahoo Finance while the app retries
 Alpaca on the next scheduled price check.

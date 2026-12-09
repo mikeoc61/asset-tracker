@@ -6,22 +6,23 @@ import pandas as pd
 from btc_macro.transforms import to_chart_frame
 
 
-def _overnight_tooltip(*, normalized: bool = False) -> alt.ExprRef:
-    age = "max(0, floor((now() - datum.OvernightEpoch) / 60000))"
-    chart_value = "'Overnight % Change': format(datum.OvernightValue, '+.2f'), " if normalized else ""
+def _pre_open_tooltip(session: str, *, normalized: bool = False) -> alt.ExprRef:
+    age = "max(0, floor((now() - datum.PreOpenEpoch) / 60000))"
+    title = session.capitalize()
+    chart_value = f"'{title} % Change': format(datum.PreOpenValue, '+.2f'), " if normalized else ""
     basic = (
         "{'Ticker': datum.Asset, 'Latest observation': timeFormat(datum.Date, '%b %d, %Y'), "
         "'% Change': format(datum.Value, '+.2f')}"
     ) if normalized else "null"
-    overnight = (
+    pre_open = (
         "{'Ticker': datum.Asset, "
         f"{chart_value}"
-        "'Overnight price (USD)': format(datum.OvernightPrice, '$,.2f'), "
-        "'Source': 'Alpaca SIP overnight · 15 min delayed', "
-        "'Bar time': datum.OvernightTime, "
+        f"'{title} price (USD)': format(datum.PreOpenPrice, '$,.2f'), "
+        f"'Source': 'Alpaca SIP {session} · 15 min delayed', "
+        "'Bar time': datum.PreOpenTime, "
         f"'Age': {age} + ({age} >= 30 ? ' min · Older bar' : ' min')}}"
     )
-    return alt.ExprRef(expr=f"isValid(datum.OvernightEpoch) ? {overnight} : {basic}")
+    return alt.ExprRef(expr=f"isValid(datum.PreOpenEpoch) ? {pre_open} : {basic}")
 
 
 def _endpoint_labels(chart_df: pd.DataFrame, y_domain: list[float]) -> pd.DataFrame:
@@ -65,14 +66,15 @@ def build_comparison_chart(
     weekly_sma_data: pd.DataFrame | None = None,
     swing_lows: pd.DataFrame | None = None,
     fibonacci_levels: pd.DataFrame | None = None,
-    overnight_points: pd.DataFrame | None = None,
+    pre_open_points: pd.DataFrame | None = None,
     after_hours_points: pd.DataFrame | None = None,
+    pre_open_session: str | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
     has_after_hours = after_hours_points is not None and not after_hours_points.empty
-    has_overnight = overnight_points is not None and not overnight_points.empty
-    extended_points = [points for points in (after_hours_points, overnight_points)
+    has_pre_open = pre_open_points is not None and not pre_open_points.empty
+    extended_points = [points for points in (after_hours_points, pre_open_points)
                        if points is not None and not points.empty]
     hover = alt.selection_point(fields=["Asset"], on="mouseover", clear="mouseout")
     single_price_chart = not is_normalized and prices.shape[1] == 1
@@ -255,12 +257,13 @@ def build_comparison_chart(
                 x=alt.X("End:T", title="Date"), text="RatioLabel:N",
             ),
         ])
-    if has_overnight:
+    if has_pre_open:
         layers.append(
-            alt.Chart(overnight_points)
+            alt.Chart(pre_open_points)
             .mark_point(
-                shape="circle", filled=True, size=65,
-                tooltip=_overnight_tooltip(normalized=is_normalized),
+                shape="triangle-up" if pre_open_session == "pre-market" else "circle",
+                filled=True, size=85 if pre_open_session == "pre-market" else 65,
+                tooltip=_pre_open_tooltip(pre_open_session, normalized=is_normalized),
             )
             .encode(x=alt.X("Date:T", title="Date", scale=x_scale), y=y_axis, color=color)
         )
@@ -285,9 +288,9 @@ def build_comparison_chart(
             )
             endpoint_rows = (
                 labels.merge(
-                    overnight_points[["Asset", "OvernightPrice", "OvernightTime", "OvernightEpoch", "OvernightValue"]],
+                    pre_open_points[["Asset", "PreOpenPrice", "PreOpenTime", "PreOpenEpoch", "PreOpenValue"]],
                     on="Asset", how="left",
-                ) if has_overnight else labels
+                ) if has_pre_open else labels
             )
             endpoint_text = (
                 alt.Chart(endpoint_rows)
@@ -300,7 +303,7 @@ def build_comparison_chart(
                     opacity=alt.condition(hover, alt.value(1.0), alt.value(0.4)),
                 )
             )
-            if not has_overnight:
+            if not has_pre_open:
                 endpoint_text = endpoint_text.encode(
                     tooltip=[
                         alt.Tooltip("Asset:N", title="Ticker"),
@@ -309,7 +312,7 @@ def build_comparison_chart(
                     ],
                 )
             else:
-                endpoint_text.mark.tooltip = _overnight_tooltip(normalized=True)
+                endpoint_text.mark.tooltip = _pre_open_tooltip(pre_open_session, normalized=True)
             layers.extend([connectors, endpoint_text])
 
     if has_after_hours:
