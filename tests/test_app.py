@@ -363,6 +363,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
 
         now = datetime(2026, 12, 9, 4, 15, tzinfo=EASTERN)
         opening = now.replace(minute=0)
+        self.daily_prices.side_effect = lambda symbols, day: {"SPY": 150.0} if day < now.date() else {}
         self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
 
         class FrozenDateTime(datetime):
@@ -376,16 +377,23 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self._choose_custom(now.date() - timedelta(days=7), now.date(), ["SPY"])
             self._assert_no_errors()
             self.assertEqual(fetch.call_args.args[-2:], (opening, opening))
+            self.daily_prices.assert_any_call(["SPY"], now.date() - timedelta(days=1))
             spec, regular = self._chart_data()
             self.assertAlmostEqual(regular["Value"].iloc[-1], 20.0)
             point = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == "triangle-up")
             for layer in (point, spec["layer"][-1]):
-                self.assertIn("Alpaca SIP pre-market", layer["mark"]["tooltip"]["expr"])
+                tooltip = layer["mark"]["tooltip"]["expr"]
+                self.assertIn("Alpaca SIP pre-market", tooltip)
+                self.assertIn("Pre-market vs previous close", tooltip)
+                self.assertIn("format(datum.PreMarketReturn, '+.2%')", tooltip)
+                self.assertNotIn("datum.PreOpenValue", tooltip)
             proto = self.app.get("arrow_vega_lite_chart")[0].proto
             dataset = next(data for data in proto.datasets if data.name == point["data"]["name"])
             row = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas().iloc[0]
             self.assertAlmostEqual(row["Value"], 35.0)
             self.assertEqual(row["PreOpenPrice"], 135.0)
+            self.assertAlmostEqual(row["PreMarketReturn"], -0.10)
+            self.assertEqual(row["PreviousClose"], 150.0)
 
             now = now.replace(hour=9, minute=45)
             fetch.reset_mock()

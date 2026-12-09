@@ -62,6 +62,15 @@ def session_status(calendar_name: str, now: datetime) -> str:
     return scheduled_status(_sessions(calendar_name, now.date()), now)
 
 
+def previous_equity_trading_day(trade_date: date) -> date:
+    """Find the preceding NYSE session, including across long weekends."""
+    sessions = _sessions("NYSE", trade_date - timedelta(days=7))
+    return max(
+        day for _, closing in sessions
+        if (day := closing.tz_convert(EASTERN).date()) < trade_date
+    )
+
+
 @lru_cache(maxsize=32)
 def pre_market_equity_sessions(eastern_date: date) -> tuple[tuple[datetime, datetime], ...]:
     """Return early sessions on NYSE trading days up to the scheduled open."""

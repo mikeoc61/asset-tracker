@@ -39,6 +39,7 @@ from btc_macro.markets import (
     market_for_instrument,
     overnight_equity_sessions,
     pre_market_equity_sessions,
+    previous_equity_trading_day,
     scheduled_status,
     session_status,
 )
@@ -323,8 +324,12 @@ def read_pre_open_bars(now: datetime, eastern_date):
         for opening, closing in sessions:
             if opening <= now < closing + SIP_DELAY:
                 bars, note = read_session_bars(now, opening, closing, session)
-                return (session, bars), note
-    return (None, {}), None
+                closes = {}
+                if session == "pre-market" and bars:
+                    previous_day = previous_equity_trading_day(opening.date())
+                    closes = get_current_daily_prices(tuple(sorted(bars)), previous_day, after_close=True)
+                return (session, bars, closes), note
+    return (None, {}, {}), None
 
 
 def read_session_bars(
@@ -406,6 +411,7 @@ def after_hours_chart_points(
 
 def pre_open_chart_points(
     bars: dict[str, tuple[datetime, float]], prices: pd.DataFrame, normalized: bool,
+    previous_closes: dict[str, float],
 ) -> pd.DataFrame:
     rows = []
     for ticker, (timestamp, price) in bars.items():
@@ -418,12 +424,15 @@ def pre_open_chart_points(
         baseline = observations.iloc[0] if not observations.empty else price
         if normalized and not baseline:
             continue
+        close = previous_closes.get(ticker)
         value = (price / baseline - 1) * 100 if normalized else price
         rows.append({
             "Asset": ticker,
             "Date": pd.Timestamp(local_time.date()),
             "Value": value,
             "PreOpenPrice": price,
+            "PreviousClose": close,
+            "PreMarketReturn": price / close - 1 if close else None,
             "PreOpenTime": f"{local_time:%b %d, %H:%M %Z}",
             "PreOpenEpoch": timestamp.timestamp() * 1000,
             "PreOpenValue": value,
@@ -463,7 +472,7 @@ def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[st
 # The monitor's initial render precedes the chart. Its timer compares against
 # the prices plotted by the most recent full run.
 displayed_today_prices: dict[str, float] | None = None
-displayed_pre_open = (None, {})
+displayed_pre_open = (None, {}, {})
 displayed_after_hours_quotes: dict[str, tuple[datetime, float, float | None]] = {}
 
 
@@ -498,7 +507,7 @@ def monitor_market():
             lines.append(f"U.S. equities overnight ({tickers}) · {scheduled_status(sessions, now)}")
     status_block.caption("  \n".join(lines))
 
-    pre_open = (None, {})
+    pre_open = (None, {}, {})
     after_hours_quotes = {}
     if end_date == local_today and alpaca_enabled:
         after_hours_quotes, note = read_after_hours_quotes(now, after_hours)
@@ -553,7 +562,7 @@ def render_comparison():
             end_date,
         )
         current_prices = None
-        pre_open = (None, {})
+        pre_open = (None, {}, {})
         after_hours_quotes = {}
         if end_date == local_today:
             today_index = pd.Timestamp(local_today)
@@ -570,8 +579,8 @@ def render_comparison():
                 ).dropna(axis="columns", how="all")
 
         prices_with_selected = filtered_data.reindex(columns=selected_assets)
-        session, bars = pre_open
-        pre_open_points = pre_open_chart_points(bars, prices_with_selected, is_norm)
+        session, bars, previous_closes = pre_open
+        pre_open_points = pre_open_chart_points(bars, prices_with_selected, is_norm, previous_closes)
         after_hours_points = after_hours_chart_points(after_hours_quotes, prices_with_selected, is_norm)
         chart_dates = filtered_data.index
         plotted_assets = set(filtered_data.columns)

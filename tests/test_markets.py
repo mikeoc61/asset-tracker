@@ -6,6 +6,7 @@ from btc_macro.markets import (
     after_hours_equity_sessions,
     overnight_equity_sessions,
     pre_market_equity_sessions,
+    previous_equity_trading_day,
     scheduled_status,
     session_status,
 )
@@ -37,6 +38,12 @@ class MarketSessionTests(unittest.TestCase):
             "🟢 Open · Closes Mon Jul 13, 11:00",
         )
         self.assertEqual(session_status("24/7", sunday), "🟢 Open 24/7")
+
+    def test_previous_close_skips_weekends_and_market_holidays(self):
+        monday = datetime(2026, 12, 7).date()
+        self.assertEqual(previous_equity_trading_day(monday), monday - timedelta(days=3))
+        after_labor_day = datetime(2026, 9, 8).date()
+        self.assertEqual(previous_equity_trading_day(after_labor_day), after_labor_day - timedelta(days=4))
 
     def test_pre_market_skips_holidays_and_ends_at_regular_open(self):
         eastern = ZoneInfo("America/New_York")

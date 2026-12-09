@@ -188,7 +188,9 @@ prices. Triangles mark pre-market prices from 4 a.m. Eastern to the scheduled
 regular open on NYSE trading days. With the delay, the chart switches from
 overnight to pre-market at 4:15 a.m. Eastern and normally removes pre-market
 markers at 9:45 a.m. Hover over a marker or its normalized endpoint label
-to see the source, price, local timestamp, and age.
+to see the source, price, local timestamp, and age. Pre-market tooltips show
+the percentage move from the previous NYSE trading day's regular close when
+available, even if that day falls outside the selected range.
 The main line keeps the regular close, and all extended-hours markers use
 the same starting price as the line in Normalized % Change mode. Historical
 prices and indicator calculations use Yahoo Finance data. Without both keys,

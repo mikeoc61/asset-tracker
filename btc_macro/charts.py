@@ -10,6 +10,13 @@ def _pre_open_tooltip(session: str, *, normalized: bool = False) -> alt.ExprRef:
     age = "max(0, floor((now() - datum.PreOpenEpoch) / 60000))"
     title = session.capitalize()
     chart_value = f"'{title} % Change': format(datum.PreOpenValue, '+.2f'), " if normalized else ""
+    if session == "pre-market":
+        chart_value = (
+            "'Pre-market vs previous close': isValid(datum.PreMarketReturn) "
+            "? format(datum.PreMarketReturn, '+.2%') : 'Unavailable', "
+            "'Previous close (USD)': isValid(datum.PreviousClose) "
+            "? format(datum.PreviousClose, '$,.2f') : 'Unavailable', "
+        )
     basic = (
         "{'Ticker': datum.Asset, 'Latest observation': timeFormat(datum.Date, '%b %d, %Y'), "
         "'% Change': format(datum.Value, '+.2f')}"
@@ -288,7 +295,7 @@ def build_comparison_chart(
             )
             endpoint_rows = (
                 labels.merge(
-                    pre_open_points[["Asset", "PreOpenPrice", "PreOpenTime", "PreOpenEpoch", "PreOpenValue"]],
+                    pre_open_points.drop(columns=["Date", "Value"]),
                     on="Asset", how="left",
                 ) if has_pre_open else labels
             )
