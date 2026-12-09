@@ -54,12 +54,12 @@ def _sessions(calendar_name: str, local_date: date) -> tuple[tuple[pd.Timestamp,
     return tuple(sessions)
 
 
-def session_status(calendar_name: str, now: datetime) -> str:
+def session_status(calendar_name: str, now: datetime, *, open_only: bool = False) -> str | None:
     """Describe whether a scheduled session is open and its next transition."""
     if calendar_name == "24/7":
         return "🟢 Open 24/7"
 
-    return scheduled_status(_sessions(calendar_name, now.date()), now)
+    return scheduled_status(_sessions(calendar_name, now.date()), now, open_only=open_only)
 
 
 def previous_equity_trading_day(trade_date: date) -> date:
@@ -108,12 +108,14 @@ def overnight_equity_sessions(eastern_date: date) -> tuple[tuple[datetime, datet
     return tuple(sessions)
 
 
-def scheduled_status(sessions, now: datetime) -> str:
+def scheduled_status(sessions, now: datetime, *, open_only: bool = False) -> str | None:
     for opening, closing in sessions:
         if now < opening:
+            if open_only:
+                return None
             local_open = opening.astimezone(now.tzinfo)
             return f"⚪ Closed · Opens {local_open:%a %b %d, %H:%M}"
         if now < closing:
             local_close = closing.astimezone(now.tzinfo)
             return f"🟢 Open · Closes {local_close:%a %b %d, %H:%M}"
-    return "⚪ Closed"
+    return None if open_only else "⚪ Closed"

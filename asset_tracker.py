@@ -490,28 +490,31 @@ def monitor_market():
 
     with st.container(horizontal=True, horizontal_alignment="right", gap=None):
         status_block = st.container(width="content")
-    status_block.markdown(f"**Market status** · {local_tz}")
     lines = []
     for (name, calendar), symbols in markets.items():
         tickers = ", ".join(symbols)
         if calendar:
             session = " regular session" if (name, calendar) == US_EQUITIES and extended_tickers else ""
-            lines.append(f"{name} ({tickers}){session} · {session_status(calendar, now)}")
+            if status := session_status(calendar, now, open_only=True):
+                lines.append(f"{name} ({tickers}){session} · {status}")
         elif (name, calendar) == MUTUAL_FUNDS:
             lines.append(f"{name} ({tickers}) · Priced once per business day")
         else:
             lines.append(f"{name} · {tickers}")
     eastern_date = now.astimezone(EASTERN).date()
     after_hours = after_hours_equity_sessions(eastern_date) if extended_tickers else ()
-    sessions = overnight_equity_sessions(eastern_date) if extended_tickers else ()
     if extended_tickers:
         tickers = ", ".join(extended_tickers)
-        early = pre_market_equity_sessions(eastern_date)
-        lines.append(f"U.S. equities pre-market ({tickers}) · {scheduled_status(early, now)}")
-        lines.append(f"U.S. equities after-hours ({tickers}) · {scheduled_status(after_hours, now)}")
-        if sessions:
-            lines.append(f"U.S. equities overnight ({tickers}) · {scheduled_status(sessions, now)}")
-    status_block.caption("  \n".join(lines))
+        for label, sessions in (
+            ("pre-market", pre_market_equity_sessions(eastern_date)),
+            ("after-hours", after_hours),
+            ("overnight", overnight_equity_sessions(eastern_date)),
+        ):
+            if status := scheduled_status(sessions, now, open_only=True):
+                lines.append(f"U.S. equities {label} ({tickers}) · {status}")
+    if lines:
+        status_block.markdown(f"**Market status** · {local_tz}")
+        status_block.caption("  \n".join(lines))
 
     pre_open = (None, {}, {})
     after_hours_quotes = {}

@@ -326,12 +326,36 @@ class CustomDateRangeAppTests(unittest.TestCase):
         captions = "\n".join(caption.value for caption in self.app.caption)
         self.assertIn("Crypto (BTC-USD) · 🟢 Open 24/7", captions)
         self.assertIn("Mutual funds (FDGRX) · Priced once per business day", captions)
-        self.assertIn("U.S. equities (SPY)", captions)
+        self.assertNotIn("⚪ Closed", captions)
         _, data = self._chart_data()
         latest = data.groupby("Asset").last()
         for ticker, value in {"BTC-USD": 899.0, "SPY": 30.0, "FDGRX": 20.0}.items():
             self.assertAlmostEqual(latest.at[ticker, "Value"], value)
             self.assertEqual(pd.Timestamp(latest.at[ticker, "Date"]).date(), self.today)
+
+    def test_header_shows_only_open_sessions_and_hides_empty_heading(self):
+        from btc_macro.markets import EASTERN
+
+        now = datetime(2026, 12, 9, 11, tzinfo=EASTERN)
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+        with patch("datetime.datetime", FrozenDateTime), patch("tzlocal.get_localzone", return_value=EASTERN):
+            self._choose_custom(now.date() - timedelta(days=7), now.date(), ["SPY", "BTC-USD"])
+            self._assert_no_errors()
+            captions = "\n".join(c.value for c in self.app.caption)
+            self.assertIn("U.S. equities (SPY) regular session · 🟢 Open", captions)
+            self.assertIn("Crypto (BTC-USD) · 🟢 Open 24/7", captions)
+            self.assertNotIn("⚪ Closed", captions)
+
+            now = now.replace(hour=20, minute=30)
+            self._choose_custom(now.date() - timedelta(days=7), now.date(), ["SPY"])
+            self._assert_no_errors()
+            self.assertFalse(any("Market status" in item.value for item in self.app.markdown))
+            self.assertFalse(any("U.S. equities" in item.value for item in self.app.caption))
 
     def test_today_only_can_plot_an_intraday_price_before_a_daily_bar_arrives(self):
         self.app.selectbox[0].select("Custom").run()

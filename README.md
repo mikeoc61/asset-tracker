@@ -28,7 +28,7 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   Fidelity Semis (FSELX), and 10Y T-Note Yld (^TNX).
 - Choose preset ranges from one week through five years, or custom start/end dates.
 - Display mixed equity and cryptocurrency calendars on one chart.
-- Show scheduled market status and the next open or close in local time.
+- Show open market sessions and their scheduled closing times in local time.
 - Check current prices every minute and redraw the chart when a reported price changes.
 - Highlight individual series and sort the closing-price legend by latest value.
 - Read ticker and return labels at line endpoints in normalized mode.
@@ -164,8 +164,8 @@ clearing the application cache alone does not necessarily restart the process.
 
 ### Alpaca pre-market, after-hours, and overnight prices
 
-The dashboard shows pre-market, regular, after-hours, and exchange overnight schedules for
-U.S. equities. The after-hours schedule follows NYSE Arca's late session.
+The header shows U.S. equity sessions only while they are open, including
+pre-market, regular, after-hours, and overnight trading. The after-hours schedule follows NYSE Arca's late session.
 To enable delayed Alpaca prices on a private Streamlit
 Community Cloud deployment, set app sharing to **Only specific people can
 view this app**, then add the Alpaca key pair under **Settings → Secrets**:
