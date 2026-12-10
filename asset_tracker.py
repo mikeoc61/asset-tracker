@@ -595,7 +595,8 @@ def render_comparison():
         plotted_assets = set(filtered_data.columns)
         for points in (after_hours_points, pre_open_points):
             if not points.empty:
-                chart_dates = chart_dates.union(pd.DatetimeIndex(points["Date"]))
+                # Markers have one row per ticker, but prices and SMAs need one row per date.
+                chart_dates = chart_dates.union(pd.DatetimeIndex(points["Date"]).unique())
                 plotted_assets.update(points["Asset"])
         all_nan_assets = [ticker for ticker in selected_assets if ticker not in plotted_assets]
         filtered_data = filtered_data.reindex(

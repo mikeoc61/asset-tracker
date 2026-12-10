@@ -612,6 +612,50 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self.assertNotIn("AfterHoursPrice", json.dumps(self._chart_data()[0]))
             quotes.assert_not_called()
 
+    def test_gldm_slv_weekly_sma_with_shared_extended_hours_dates(self):
+        from btc_macro.markets import EASTERN
+
+        now = datetime(2026, 12, 9, 21, 30, tzinfo=EASTERN)
+        prices = {"GLDM": 85.0, "SLV": 50.0}
+        self.app.session_state["ticker_list"] = self.app.session_state["ticker_list"] + list(prices)
+        self.app.session_state["custom_asset_names"] = {ticker: ticker for ticker in prices}
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+        def history(tickers, starting_date, *, ending_date):
+            return pd.DataFrame(
+                {ticker: prices.get(ticker, 100.0) for ticker in tickers},
+                index=pd.bdate_range(starting_date, ending_date),
+            )
+
+        def bars(symbols, key, secret, opening, cutoff):
+            return {ticker: (pd.Timestamp(cutoff), prices[ticker] + 1) for ticker in symbols}
+
+        self.download.side_effect = history
+        self.daily_prices.return_value = prices
+        with patch("tzlocal.get_localzone", return_value=EASTERN), patch(
+            "datetime.datetime", FrozenDateTime,
+        ), patch("btc_macro.alpaca.latest_session_bars", side_effect=bars):
+            self._choose_custom(now.date() - timedelta(days=7), now.date(), list(prices))
+            self.app.radio[0].set_value("Closing Price (USD)").run()
+            self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+            self.app.toggle(key="show_weekly_sma").set_value(True).run()
+            self._assert_no_errors()
+            spec, regular = self._chart_data()
+            self.assertFalse(regular.duplicated(["Asset", "Date"]).any())
+            self.assertEqual(regular.groupby("Asset")["Value"].last().to_dict(), prices)
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            for prop, value in (("strokeDash", [2, 4]), ("shape", "diamond"), ("shape", "circle")):
+                layer = next(layer for layer in spec["layer"] if layer["mark"].get(prop) == value)
+                dataset = next(data for data in proto.datasets if data.name == layer["data"]["name"])
+                rows = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
+                self.assertFalse(rows.duplicated(["Asset", "Date"]).any())
+                expected = prices if prop == "strokeDash" else {k: v + 1 for k, v in prices.items()}
+                self.assertEqual(rows.groupby("Asset")["Value"].last().to_dict(), expected)
+
     def test_extended_hours_markers_use_the_same_baseline_as_the_regular_close(self):
         from btc_macro.markets import EASTERN
 
