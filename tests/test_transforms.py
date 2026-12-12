@@ -119,11 +119,11 @@ class PreparePriceDataTests(unittest.TestCase):
     def test_filters_dates_forward_fills_and_removes_empty_assets(self):
         raw = pd.DataFrame(
             {
-                "SPY": [99.0, 100.0, None],
-                "BTC-USD": [None, 50.0, 55.0],
-                "MISSING": [None, None, None],
+                "SPY": [99.0, 100.0, None, 102.0, None],
+                "BTC-USD": [None, 50.0, 55.0, 56.0, 57.0],
+                "MISSING": [None] * 5,
             },
-            index=["2025-01-01", "2025-01-02", "2025-01-03"],
+            index=pd.date_range("2025-01-01", periods=5),
         )
 
         result, removed = prepare_price_data(
@@ -134,10 +134,10 @@ class PreparePriceDataTests(unittest.TestCase):
 
         expected = pd.DataFrame(
             {
-                "SPY": [100.0, 100.0],
-                "BTC-USD": [50.0, 55.0],
+                "SPY": [100.0, 100.0, 102.0, None],
+                "BTC-USD": [50.0, 55.0, 56.0, 57.0],
             },
-            index=pd.to_datetime(["2025-01-02", "2025-01-03"]),
+            index=pd.date_range("2025-01-02", periods=4),
         )
         assert_frame_equal(result, expected, check_freq=False)
         self.assertEqual(removed, ["MISSING"])

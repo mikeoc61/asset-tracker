@@ -99,12 +99,13 @@ def prepare_price_data(
     end_date: Optional[date] = None,
 ) -> tuple[pd.DataFrame, list[str]]:
     """Align prices within inclusive bounds and remove assets with no data."""
-    combined = pd.DataFrame(data).ffill()
+    combined = pd.DataFrame(data)
     combined.index = pd.to_datetime(combined.index)
     combined = combined[combined.index >= pd.Timestamp(start_date)]
     if end_date is not None:
         combined = combined[combined.index < pd.Timestamp(end_date) + pd.Timedelta(days=1)]
-    filtered = combined.loc[:, selected_assets].copy()
+    # Carry prices across internal gaps only between observations in the range.
+    filtered = combined.loc[:, selected_assets].ffill(limit_area="inside")
 
     all_nan_assets = filtered.columns[filtered.isna().all()].tolist()
     if all_nan_assets:

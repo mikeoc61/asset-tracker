@@ -141,7 +141,7 @@ def build_comparison_chart(
         last_ms = f"toNumber(toDate('{last_date.isoformat()}'))"
         span_ms = date_span.total_seconds() * 1000
         denominator = f"max(width - {reserved_pixels}, 1)"
-        label_date_expression = f"{last_ms} + {span_ms} * 12 / {denominator}"
+        label_date_expression = f"toNumber(toDate(datum.Date)) + {span_ms} * 12 / {denominator}"
         x_scale = alt.Scale(
             domainMin=alt.ExprRef(expr=f"toDate('{first_date.isoformat()}')"),
             domainMax=alt.ExprRef(
