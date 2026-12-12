@@ -553,6 +553,39 @@ class CustomDateRangeAppTests(unittest.TestCase):
             pd.testing.assert_frame_equal(after_outage, recovered)
             self.assertIn("PreOpenEpoch", json.dumps(spec))
 
+    def test_weekend_chart_displays_last_after_hours_bar_on_its_trading_date(self):
+        from btc_macro.markets import EASTERN
+
+        now = datetime(2026, 12, 13, 12, tzinfo=EASTERN)
+        friday = now.date() - timedelta(days=2)
+        bar = pd.Timestamp("2026-12-11 19:59", tz=EASTERN)
+        self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+        with patch("datetime.datetime", FrozenDateTime), patch("tzlocal.get_localzone", return_value=EASTERN), patch(
+            "btc_macro.alpaca.latest_session_bars", return_value={"SPY": (bar, 126.0)},
+        ) as quotes:
+            self._choose_custom(friday, now.date(), ["SPY"])
+            self._assert_no_errors()
+            self.assertEqual(quotes.call_args.args[3].date(), friday)
+            self.assertEqual(quotes.call_args.args[4], bar)
+            spec, _ = self._chart_data()
+            diamond = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == "diamond")
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            dataset = next(item for item in proto.datasets if item.name == diamond["data"]["name"])
+            row = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas().iloc[0]
+            self.assertEqual(pd.Timestamp(row["Date"]).date(), friday)
+            self.assertEqual(row["AfterHoursPrice"], 126.0)
+
+            self.app.date_input(key="custom_start").set_value(friday + timedelta(days=1))
+            self.app.button[0].click().run()
+            self._assert_no_errors()
+            self.assertNotIn("AfterHoursPrice", json.dumps(self._chart_data()[0]))
+
     def test_after_hours_plots_delayed_prices_with_the_move_since_close(self):
         from btc_macro.markets import EASTERN
 

@@ -369,8 +369,14 @@ def read_session_bars(
 def read_after_hours_quotes(
     now: datetime, sessions,
 ) -> tuple[dict[str, tuple[datetime, float, float | None]], str | None]:
+    eastern_today = now.astimezone(EASTERN).date()
+    trading_today = any(opening.date() == eastern_today for opening, _ in sessions)
     for opening, closing in reversed(sessions):
-        if opening.astimezone(local_tz).date() == local_today and opening <= now:
+        if opening > now:
+            continue
+        if closing.astimezone(local_tz).date() < start_date:
+            return {}, None
+        if opening.astimezone(local_tz).date() == local_today or not trading_today:
             break
     else:
         return {}, None

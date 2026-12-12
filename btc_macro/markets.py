@@ -44,7 +44,7 @@ def market_for_instrument(instrument_type: str, exchange: str) -> tuple[str, str
 @lru_cache(maxsize=128)
 def _sessions(calendar_name: str, local_date: date) -> tuple[tuple[pd.Timestamp, pd.Timestamp], ...]:
     calendar = calendars.get_calendar(calendar_name)
-    schedule = calendar.schedule(local_date - timedelta(days=2), local_date + timedelta(days=14))
+    schedule = calendar.schedule(local_date - timedelta(days=7), local_date + timedelta(days=14))
     sessions = []
     for row in schedule.itertuples():
         if pd.notna(getattr(row, "break_start", pd.NaT)):
