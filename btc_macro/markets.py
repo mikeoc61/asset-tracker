@@ -16,7 +16,7 @@ MUTUAL_FUNDS = ("Mutual funds", None)
 UNKNOWN = ("Schedule unavailable", None)
 
 BUILTIN_MARKETS = {
-    **dict.fromkeys(("SPY", "EFA", "IWM", "QQQ", "STRK", "NVDA", "AAPL", "TSLA", "^DJI"), US_EQUITIES),
+    **dict.fromkeys(("SPY", "SOXX", "EFA", "IWM", "QQQ", "STRK", "NVDA", "AAPL", "TSLA", "^DJI"), US_EQUITIES),
     **dict.fromkeys(("FDGRX", "FBAKX", "FSELX"), MUTUAL_FUNDS),
     **dict.fromkeys(("BTC-USD", "ETH-USD", "SOL-USD"), CRYPTO),
     **dict.fromkeys(("GC=F", "SI=F", "HG=F"), ("COMEX metals", "CMEGlobex_Metals")),

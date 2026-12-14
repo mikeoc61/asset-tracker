@@ -76,6 +76,22 @@ class CustomDateRangeAppTests(unittest.TestCase):
         dataset = next(dataset for dataset in proto.datasets if dataset.name == name)
         return spec, ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
 
+    def test_ratio_picker_uses_shared_sources_and_both_chart_modes(self):
+        def history(tickers, starting_date, *, ending_date):
+            dates = pd.to_datetime([self.start, self.end])
+            return pd.DataFrame({"SOXX": [50., 90.], "QQQ": [100., 120.]}, index=dates)
+
+        self.download.side_effect = history
+        self._choose_custom(self.start, self.end, ["SOXX/QQQ", "SOXX"])
+        self._assert_no_errors()
+        self.assertEqual(self.download.call_args.args[0], ["QQQ", "SOXX"])
+        _, frame = self._chart_data()
+        self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [0., 50.])
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self._assert_no_errors()
+        _, frame = self._chart_data()
+        self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [.5, .75])
+
     def test_historical_range_is_inclusive_in_both_modes_and_skips_current_quotes(self):
         self.quotes.reset_mock()
 

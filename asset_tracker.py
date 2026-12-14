@@ -27,7 +27,7 @@ import streamlit as st
 import tzlocal
 
 from btc_macro.alpaca import SIP_DELAY, latest_session_bars
-from btc_macro.assets import ASSET_NAMES, asset_label
+from btc_macro.assets import ASSET_NAMES, RATIOS, asset_label
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, range_start, resolve_date_range
 from btc_macro.markets import (
@@ -47,6 +47,7 @@ from btc_macro.transforms import (
     calculate_sma,
     fibonacci_retracements,
     normalize_prices,
+    selected_prices,
     prepare_price_data,
     weekly_swing_lows,
 )
@@ -83,7 +84,7 @@ if isinstance(alpaca_settings, Mapping):
         alpaca_key, alpaca_secret = key.strip(), secret.strip()
 
 # --- User Selected Options. Must be valid Ticker Symbol ---
-tickers = list(ASSET_NAMES)
+tickers = list(ASSET_NAMES) + list(RATIOS)
 default_tickers = ["SPY", "IWM", "EFA", "QQQ"]
 
 # --- Session_State initialization to establish stable defaults ---
@@ -119,7 +120,7 @@ def get_asset_market(symbol: str) -> tuple[str, str | None]:
 
 # Also resolve custom symbols added earlier in this browser session.
 for symbol in st.session_state.ticker_list:
-    if symbol not in ASSET_NAMES and symbol not in st.session_state.custom_asset_names:
+    if symbol not in RATIOS and symbol not in ASSET_NAMES and symbol not in st.session_state.custom_asset_names:
         st.session_state.custom_asset_names[symbol] = get_asset_name(symbol)
 
 # --- Fetch Ticker Price Data ---
@@ -264,7 +265,13 @@ with st.sidebar:
         disabled=view == "Normalized % Change",
         help="Average of the last available close in each of 200 completed Monday–Sunday weeks.",
     )
-    single_price_chart = view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1
+    has_ratios = any(name in RATIOS for name in st.session_state.selected_assets)
+    if has_ratios:
+        st.caption("Closing Price shows raw ratios. Both assets need a quote on the same date. "
+                   "Gold and copper use futures. High/low overlays require a single ordinary ticker.")
+    single_price_chart = (
+        view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1 and not has_ratios
+    )
     swing_lows_enabled = st.toggle(
         "Show weekly swing lows", key="show_swing_lows",
         disabled=not single_price_chart,
@@ -304,14 +311,15 @@ if not selected_assets:
     st.stop()
 
 
-tickers_key = tuple(sorted(selected_assets))
+sources = dict.fromkeys(leg for name in selected_assets for leg in RATIOS.get(name, (name,)))
+tickers_key = tuple(sorted(sources))
 markets = {}
-for ticker in selected_assets:
+for ticker in sources:
     market = BUILTIN_MARKETS.get(ticker) or get_asset_market(ticker)
     markets.setdefault(market, []).append(ticker)
 mutual_funds = markets.get(MUTUAL_FUNDS, [])
 intraday_tickers = tuple(ticker for ticker in tickers_key if ticker not in mutual_funds)
-extended_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if not ticker.startswith("^"))
+extended_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if ticker in selected_assets and not ticker.startswith("^"))
 alpaca_enabled = bool(extended_tickers and alpaca_key and alpaca_secret)
 
 
@@ -567,15 +575,8 @@ def render_comparison():
                 st.error(f"Download failed: {e}")
                 st.stop()
             download_error = e
-            data = pd.DataFrame(index=pd.DatetimeIndex([]), columns=selected_assets, dtype=float)
+            data = pd.DataFrame(index=pd.DatetimeIndex([]), columns=tickers_key, dtype=float)
 
-        # Align downloaded observations and remove assets with no usable data.
-        filtered_data, _ = prepare_price_data(
-            data.loc[data.index >= start_date.isoformat()],
-            selected_assets,
-            start_date,
-            end_date,
-        )
         current_prices = None
         pre_open = (None, {}, {})
         after_hours_quotes = {}
@@ -589,9 +590,10 @@ def render_comparison():
                 after_hours_quotes, _ = read_after_hours_quotes(now, after_hours_equity_sessions(eastern_date))
                 pre_open, _ = read_pre_open_bars(now, eastern_date, current_prices)
             if current_prices:
-                filtered_data = apply_current_prices(
-                    filtered_data.reindex(columns=selected_assets), current_prices, local_today,
-                ).dropna(axis="columns", how="all")
+                data = apply_current_prices(data.reindex(columns=tickers_key), current_prices, local_today)
+
+        data = selected_prices(data, selected_assets)
+        filtered_data, _ = prepare_price_data(data, selected_assets, start_date, end_date)
 
         prices_with_selected = filtered_data.reindex(columns=selected_assets)
         session, bars, previous_closes = pre_open

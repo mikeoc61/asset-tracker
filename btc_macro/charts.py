@@ -3,6 +3,7 @@
 import altair as alt
 import pandas as pd
 
+from btc_macro.assets import RATIOS
 from btc_macro.transforms import to_chart_frame
 
 
@@ -99,6 +100,10 @@ def build_comparison_chart(
     value_title = "% Change" if is_normalized else "Price (USD)"
     if not is_normalized and "^TNX" in prices.columns:
         value_title = "Yield (%)" if len(prices.columns) == 1 else "Price (USD) / Yield (%)"
+    ratios = RATIOS.keys() & set(prices.columns)
+    if ratios and not is_normalized:
+        value_title = "Ratio" if len(ratios) == len(prices.columns) else "Price / ratio / yield" if "^TNX" in prices else "Price (USD) / ratio"
+    raw_format = ",.6~g" if ratios else ",.2f"
     y_axis = alt.Y(
         "Value:Q",
         title=value_title,
@@ -170,7 +175,7 @@ def build_comparison_chart(
                 alt.Tooltip("Asset:N", title="Ticker"),
                 alt.Tooltip(
                     "Value:Q", title=value_title,
-                    format=".2f" if is_normalized else ",.2f",
+                    format=".2f" if is_normalized else raw_format,
                 ),
             ],
         )
@@ -206,8 +211,8 @@ def build_comparison_chart(
                         alt.Tooltip("Date:T", title="Date"),
                         alt.Tooltip("Asset:N", title="Ticker"),
                         alt.Tooltip(
-                            "Value:Q", format=",.2f",
-                            title=label if "^TNX" in prices.columns else f"{label} (USD)",
+                            "Value:Q", format=raw_format,
+                            title=label if ratios or "^TNX" in prices.columns else f"{label} (USD)",
                         ),
                     ],
                 )

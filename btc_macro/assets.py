@@ -7,6 +7,7 @@ ASSET_NAMES = {
     "QQQ": "Nasdaq 100",
     "FDGRX": "Fidelity Growth",
     "FBAKX": "Fidelity Bal.",
+    "SOXX": "SOXX Semiconductors",
     "FSELX": "Fidelity Semis",
     "STRK": "STRK Preferred",
     "NVDA": "Nvidia",
@@ -21,6 +22,19 @@ ASSET_NAMES = {
     "BTC-USD": "Bitcoin",
     "ETH-USD": "Ethereum",
     "SOL-USD": "Solana",
+}
+
+RATIOS = {
+    "BTC/GOLD": ("BTC-USD", "GC=F"),
+    "BTC/QQQ": ("BTC-USD", "QQQ"),
+    "BTC/ETH": ("BTC-USD", "ETH-USD"),
+    "COPPER/GOLD": ("HG=F", "GC=F"),
+    "BTC/SPY": ("BTC-USD", "SPY"),
+    "IWM/SPY": ("IWM", "SPY"),
+    "GOLD/SPY": ("GC=F", "SPY"),
+    "QQQ/SPY": ("QQQ", "SPY"),
+    "BTC/DXY": ("BTC-USD", "DX-Y.NYB"),
+    "SOXX/QQQ": ("SOXX", "QQQ"),
 }
 
 MAX_ASSET_LABEL_LENGTH = 20

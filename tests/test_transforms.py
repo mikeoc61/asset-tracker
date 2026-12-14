@@ -13,6 +13,18 @@ from btc_macro.transforms import (
 )
 
 
+class RatioTests(unittest.TestCase):
+    def test_ratio_requires_matching_dates_and_nonzero_denominator(self):
+        from btc_macro.transforms import selected_prices, prepare_price_data
+
+        dates = pd.date_range("2026-12-11", periods=4)
+        raw = pd.DataFrame({"BTC-USD": [60., 70., 80., 90.], "SPY": [5., None, 0., 6.]}, index=dates)
+        assets = ["BTC/SPY", "BTC-USD"]
+        prices, _ = prepare_price_data(selected_prices(raw, assets), assets, dates[0].date())
+        self.assertEqual(prices["BTC/SPY"].dropna().tolist(), [12., 15.])
+        self.assertEqual(len(prices["BTC-USD"].dropna()), 4)
+
+
 class MovingAverageTests(unittest.TestCase):
     def test_counts_actual_closes_and_excludes_unfinished_today(self):
         dates = pd.date_range("2024-01-01", periods=400)
