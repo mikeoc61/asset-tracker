@@ -268,7 +268,7 @@ with st.sidebar:
     has_ratios = any(name in RATIOS for name in st.session_state.selected_assets)
     if has_ratios:
         st.caption("Closing Price shows raw ratios. Both assets need a quote on the same date. "
-                   "Gold and copper use futures. High/low overlays require a single ordinary ticker.")
+                   "Gold, silver and copper use futures. High/low overlays require a single ordinary ticker.")
     single_price_chart = (
         view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1 and not has_ratios
     )

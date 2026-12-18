@@ -34,6 +34,8 @@ RATIOS = {
     "GOLD/SPY": ("GC=F", "SPY"),
     "QQQ/SPY": ("QQQ", "SPY"),
     "BTC/DXY": ("BTC-USD", "DX-Y.NYB"),
+    "EFA/SPY": ("EFA", "SPY"),
+    "SILVER/GOLD": ("SI=F", "GC=F"),
     "SOXX/QQQ": ("SOXX", "QQQ"),
 }
 

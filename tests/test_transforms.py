@@ -14,6 +14,14 @@ from btc_macro.transforms import (
 
 
 class RatioTests(unittest.TestCase):
+    def test_efa_and_silver_ratio_direction(self):
+        from btc_macro.transforms import selected_prices
+
+        raw = pd.DataFrame({"EFA": [90.], "SPY": [600.], "SI=F": [40.], "GC=F": [4000.]})
+        prices = selected_prices(raw, ["EFA/SPY", "SILVER/GOLD"])
+        self.assertAlmostEqual(prices.at[0, "EFA/SPY"], 0.15)
+        self.assertAlmostEqual(prices.at[0, "SILVER/GOLD"], 0.01)
+
     def test_ratio_requires_matching_dates_and_nonzero_denominator(self):
         from btc_macro.transforms import selected_prices, prepare_price_data
 
