@@ -27,7 +27,7 @@ ASSET_NAMES = {
 RATIOS = {
     "BTC/GOLD": ("BTC-USD", "GC=F"),
     "BTC/QQQ": ("BTC-USD", "QQQ"),
-    "BTC/ETH": ("BTC-USD", "ETH-USD"),
+    "ETH/BTC": ("ETH-USD", "BTC-USD"),
     "COPPER/GOLD": ("HG=F", "GC=F"),
     "BTC/SPY": ("BTC-USD", "SPY"),
     "IWM/SPY": ("IWM", "SPY"),
