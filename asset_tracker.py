@@ -40,12 +40,14 @@ from btc_macro.markets import (
     overnight_equity_sessions,
     pre_market_equity_sessions,
     previous_equity_trading_day,
+    recent_equity_closes,
     scheduled_status,
     session_status,
 )
 from btc_macro.transforms import (
     calculate_sma,
     fibonacci_retracements,
+    igv_signals,
     normalize_prices,
     selected_prices,
     prepare_price_data,
@@ -548,6 +550,34 @@ def monitor_market():
         st.rerun()
 
 
+@st.fragment(run_every="1min" if end_date == local_today else None)
+def render_igv_signals():
+    now = datetime.now(EASTERN)
+    closes = recent_equity_closes(min(end_date, now.date()))
+    sessions = closes.index[closes <= now][-21:]
+    st.subheader("Software relative strength")
+    try:
+        prices = get_yf_data(
+            ("IGV", "QQQ", "SOXX"), sessions[0].date().isoformat(), sessions[-1].date().isoformat(),
+        )
+    except RuntimeError:
+        st.caption("IGV signals unavailable because closing prices could not be downloaded.")
+        return
+
+    flags = igv_signals(prices, sessions)
+    st.caption(f"Through the {sessions[-1]:%Y-%m-%d} U.S. market close.")
+    for ratio, rule in (
+        ("IGV/SOXX", "Both the highest and lowest closing ratios rise across four consecutive five-session periods."),
+        ("IGV/QQQ", "IGV outperforms QQQ in each of four consecutive five-session periods."),
+    ):
+        if flags[ratio] is None:
+            st.caption(f"{ratio} · Insufficient paired closes. {rule}")
+        elif flags[ratio]:
+            st.success(f"{ratio} · Active. {rule}")
+        else:
+            st.caption(f"{ratio} · Inactive. {rule}")
+
+
 def render_comparison():
     chart_ph = st.empty()
     status_ph = st.empty()
@@ -751,4 +781,5 @@ def render_comparison():
 
 with market_status_column:
     monitor_market()
+render_igv_signals()
 displayed_today_prices, displayed_pre_open, displayed_after_hours_quotes = render_comparison()

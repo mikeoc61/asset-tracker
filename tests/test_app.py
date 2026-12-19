@@ -76,6 +76,37 @@ class CustomDateRangeAppTests(unittest.TestCase):
         dataset = next(dataset for dataset in proto.datasets if dataset.name == name)
         return spec, ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
 
+    def test_igv_flags_run_without_selecting_ratios(self):
+        from btc_macro.markets import recent_equity_closes
+
+        end = pd.Timestamp("2024-03-28").date()
+        days = recent_equity_closes(end).index[-21:]
+        prices = pd.DataFrame({"IGV": range(100, 121), "QQQ": 100., "SOXX": 100.}, index=days)
+
+        def history(tickers, starting_date, *, ending_date):
+            if "IGV" in tickers:
+                return prices
+            return self._history(tickers, starting_date, ending_date=ending_date)
+
+        self.download.side_effect = history
+        self._choose_custom(end, end, ["SPY"])
+        self._assert_no_errors()
+        self.assertEqual(len([m for m in self.app.success if "· Active" in m.value]), 2)
+        prices.loc[days[-1], "QQQ"] = 125.
+        prices.loc[days[-2], "SOXX"] = float("nan")
+        st.cache_data.clear()
+        self.app.run()
+        self._assert_no_errors()
+        captions = [m.value for m in self.app.caption]
+        self.assertTrue(any("IGV/QQQ · Inactive" in m for m in captions))
+        self.assertTrue(any("IGV/SOXX · Insufficient" in m for m in captions))
+
+        prices.loc[days[-2], "SOXX"] = 200.
+        st.cache_data.clear()
+        self.app.run()
+        self._assert_no_errors()
+        self.assertTrue(any("IGV/SOXX · Inactive" in m.value for m in self.app.caption))
+
     def test_ratio_picker_uses_shared_sources_and_both_chart_modes(self):
         def history(tickers, starting_date, *, ending_date):
             dates = pd.to_datetime([self.start, self.end])
@@ -144,16 +175,18 @@ class CustomDateRangeAppTests(unittest.TestCase):
 
     def test_changing_end_date_uses_a_separate_cache_entry(self):
         self._choose_custom(self.start, self.end)
-        calls = self.download.call_count
+        self.download.reset_mock()
         new_end = self.end + timedelta(days=1)
         self.app.date_input(key="custom_end").set_value(new_end)
         self.app.button[0].click().run()
         self._assert_no_errors()
-        self.assertEqual(self.download.call_count, calls + 1)
-        self.assertEqual(self.download.call_args.kwargs["ending_date"], new_end.isoformat())
+        chart_calls = [call for call in self.download.call_args_list if "SPY" in call.args[0]]
+        self.assertEqual(len(chart_calls), 1)
+        self.assertEqual(chart_calls[0].kwargs["ending_date"], new_end.isoformat())
+        calls = self.download.call_count
 
         self.app.button[0].click().run()
-        self.assertEqual(self.download.call_count, calls + 1)
+        self.assertEqual(self.download.call_count, calls)
 
     def test_sma_toggle_history_modes_and_live_quote_exclusion(self):
         def history(tickers, starting_date, *, ending_date):

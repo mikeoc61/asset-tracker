@@ -16,7 +16,7 @@ MUTUAL_FUNDS = ("Mutual funds", None)
 UNKNOWN = ("Schedule unavailable", None)
 
 BUILTIN_MARKETS = {
-    **dict.fromkeys(("SPY", "SOXX", "EFA", "IWM", "QQQ", "STRK", "NVDA", "AAPL", "TSLA", "^DJI"), US_EQUITIES),
+    **dict.fromkeys(("SPY", "IGV", "SOXX", "EFA", "IWM", "QQQ", "STRK", "NVDA", "AAPL", "TSLA", "^DJI"), US_EQUITIES),
     **dict.fromkeys(("FDGRX", "FBAKX", "FSELX"), MUTUAL_FUNDS),
     **dict.fromkeys(("BTC-USD", "ETH-USD", "SOL-USD"), CRYPTO),
     **dict.fromkeys(("GC=F", "SI=F", "HG=F"), ("COMEX metals", "CMEGlobex_Metals")),
@@ -69,6 +69,13 @@ def previous_equity_trading_day(trade_date: date) -> date:
         day for _, closing in sessions
         if (day := closing.tz_convert(EASTERN).date()) < trade_date
     )
+
+
+@lru_cache(maxsize=32)
+def recent_equity_closes(end: date) -> pd.Series:
+    """Scheduled NYSE closes, indexed by trade date, including early closes."""
+    schedule = calendars.get_calendar("NYSE").schedule(end - timedelta(days=45), end)
+    return schedule["market_close"]
 
 
 @lru_cache(maxsize=32)
