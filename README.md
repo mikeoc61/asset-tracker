@@ -51,6 +51,10 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
 - Highlight individual series and sort the closing-price legend by latest value.
 - Read ticker and return labels at line endpoints in normalized mode.
 - Cache historical downloads, ticker validation, and current quotes.
+- Name any selected asset that has no price history, including the missing side of
+  a ratio, and offer a **Retry missing assets** button when Yahoo returned nothing for it.
+  Incomplete downloads are cached for one minute instead of one hour. Failed ticker
+  checks are never cached, and failed name or market lookups are retried after five minutes.
 
 ## Project structure
 

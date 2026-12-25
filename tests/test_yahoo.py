@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 from pandas.testing import assert_frame_equal
+from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
 from btc_macro.yahoo import (
     apply_current_prices,
@@ -139,14 +140,20 @@ class YahooAccessTests(unittest.TestCase):
             ["SPY"], start="2025-01-02", end="2025-01-03", progress=False,
         )
 
-    def test_ticker_validation_handles_success_and_failure(self):
-        valid = lambda *args, **kwargs: pd.DataFrame({"Close": [100.0]})
+    def test_ticker_check_separates_missing_tickers_from_failed_requests(self):
+        history = Mock(return_value=pd.DataFrame({"Close": [100.0]}))
+        factory = Mock(return_value=Mock(history=history))
+        self.assertTrue(ticker_has_recent_data("SPY", factory))
 
-        def failing(*args, **kwargs):
-            raise ConnectionError("offline")
+        history.return_value = pd.DataFrame()
+        self.assertFalse(ticker_has_recent_data("SPY", factory))
+        history.side_effect = YFPricesMissingError("BAD", "")
+        self.assertFalse(ticker_has_recent_data("BAD", factory))
 
-        self.assertTrue(ticker_has_recent_data("SPY", valid))
-        self.assertFalse(ticker_has_recent_data("SPY", failing))
+        for error in (ConnectionError("offline"), YFRateLimitError()):
+            history.side_effect = error
+            with self.assertRaisesRegex(RuntimeError, "could not check SPY"):
+                ticker_has_recent_data("SPY", factory)
 
     def test_current_prices_use_each_tickers_latest_bar_on_the_dashboard_date(self):
         tickers = ["SPY", "BTC-USD", "FDGRX", "GC=F"]
