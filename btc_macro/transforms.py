@@ -183,6 +183,22 @@ def prepare_price_data(
     return filtered, all_nan_assets
 
 
+def first_observations(prices: pd.DataFrame) -> pd.Series:
+    """Date each asset's first value, omitting assets without any."""
+    return pd.Series(
+        {asset: prices[asset].first_valid_index() for asset in prices.columns},
+        dtype="datetime64[ns]",
+    ).dropna()
+
+
+def common_start(prices: pd.DataFrame) -> pd.Timestamp | None:
+    """Return the first date on which every asset has a value, if there is one."""
+    # The latest first observation is not enough: unfilled ratios can have a gap
+    # on that date, and another asset's history may already have ended.
+    complete = prices.index[prices.notna().all(axis=1)]
+    return complete.min() if len(complete) else None
+
+
 def normalize_prices(prices: pd.DataFrame) -> pd.DataFrame:
     """Express each asset as percentage change from its first valid value."""
     baseline_values = pd.Series(index=prices.columns, dtype="float64")

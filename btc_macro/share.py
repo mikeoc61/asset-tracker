@@ -20,7 +20,8 @@ RANGE_CODES = {
     "5y": "5 Years",
     "custom": "Custom",
 }
-VIEW_CODES = {"price": "Closing Price (USD)", "normalized": "Normalized % Change"}
+VIEW_CODES = {"price": "Price (USD)", "normalized": "Normalized % Change"}
+BASIS_CODES = {"total": "Total return", "price": "Price return"}
 # Overlay codes map to the session-state keys of their toggles.
 OVERLAY_CODES = {
     "sma200d": "show_sma",
@@ -30,7 +31,7 @@ OVERLAY_CODES = {
     "fibonacci-ext": "show_external_fibonacci",
     "trendlines": "show_local_pivots",
 }
-PARAM_NAMES = ("asset", "range", "start", "end", "view", "overlay", "pivot")
+PARAM_NAMES = ("asset", "range", "start", "end", "view", "basis", "align", "overlay", "pivot")
 MIN_DATE = date(1900, 1, 1)
 
 
@@ -45,6 +46,8 @@ class ChartView:
     chart_type: str = "Normalized % Change"
     overlays: frozenset[str] = frozenset()
     pivot_window: int | None = None
+    return_basis: str = "Total return"
+    align_start: bool = False
 
 
 def _code_for(codes: Mapping[str, str], label: str) -> str:
@@ -56,7 +59,10 @@ def view_to_params(view: ChartView) -> dict[str, list[str]]:
         "asset": list(view.assets),
         "range": [_code_for(RANGE_CODES, view.time_range)],
         "view": [_code_for(VIEW_CODES, view.chart_type)],
+        "basis": [_code_for(BASIS_CODES, view.return_basis)],
     }
+    if view.align_start:
+        params["align"] = ["1"]
     if view.time_range == "Custom":
         params["start"] = [view.start.isoformat()]
         params["end"] = [view.end.isoformat()]
@@ -113,6 +119,8 @@ def params_to_view(params: Mapping[str, Sequence[str]], today: date) -> tuple[Ch
             ignored.append("dates")
             time_range = ChartView.time_range
     chart_type = choice("view", VIEW_CODES, ChartView.chart_type)
+    return_basis = choice("basis", BASIS_CODES, ChartView.return_basis)
+    align_start = choice("align", {"0": "0", "1": "1"}, "0") == "1"
 
     overlays = set()
     for raw in params.get("overlay", ()):
@@ -131,5 +139,6 @@ def params_to_view(params: Mapping[str, Sequence[str]], today: date) -> tuple[Ch
 
     view = ChartView(
         tuple(dict.fromkeys(assets)), time_range, start, end, chart_type, frozenset(overlays), pivot_window,
+        return_basis, align_start,
     )
     return view, list(dict.fromkeys(ignored))

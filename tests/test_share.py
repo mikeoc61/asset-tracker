@@ -17,7 +17,7 @@ class ShareLinkTests(unittest.TestCase):
             ChartView(assets=("SPY",)),
             ChartView(
                 ("^TNX", "DX-Y.NYB", "GC=F", "SILVER/GOLD"), "Custom", date(2020, 2, 29), TODAY,
-                "Closing Price (USD)", frozenset(OVERLAY_CODES.values()), 30,
+                "Price (USD)", frozenset(OVERLAY_CODES.values()), 30, "Price return", True,
             ),
         ]
         for view in views:
@@ -34,10 +34,10 @@ class ShareLinkTests(unittest.TestCase):
 
     def test_valid_settings_survive_invalid_ones(self):
         view, ignored = params_to_view(
-            {"asset": ["SPY", "A,B"], "range": ["1y"], "view": ["x"], "overlay": ["sma200d", "x"]}, TODAY,
+            {"asset": ["SPY", "A,B"], "range": ["1y"], "view": ["x"], "basis": ["x"], "align": ["x"], "overlay": ["sma200d", "x"]}, TODAY,
         )
         self.assertEqual(view, ChartView(("SPY",), "1 Year", overlays=frozenset({"show_sma"})))
-        self.assertEqual(ignored, ["asset", "view", "overlay"])
+        self.assertEqual(ignored, ["asset", "view", "basis", "align", "overlay"])
 
     def test_invalid_dates_and_pivots(self):
         for start, end in (

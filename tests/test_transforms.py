@@ -6,7 +6,9 @@ from pandas.testing import assert_frame_equal
 
 from btc_macro.transforms import (
     calculate_sma,
+    common_start,
     fibonacci_retracements,
+    first_observations,
     local_pivots,
     normalize_prices,
     prepare_price_data,
@@ -197,6 +199,34 @@ class PreparePriceDataTests(unittest.TestCase):
         )
         assert_frame_equal(result, expected, check_freq=False)
         self.assertEqual(removed, ["MISSING"])
+
+
+class CommonStartTests(unittest.TestCase):
+    dates = pd.date_range("2025-01-01", periods=4)
+
+    def test_first_observations_omit_empty_assets(self):
+        prices = pd.DataFrame(
+            {"SPY": [1., 2., 3., 4.], "NEW": [None, None, 5., 6.], "NONE": [float("nan")] * 4},
+            index=self.dates,
+        )
+        starts = first_observations(prices)
+        self.assertEqual(starts.to_dict(), {"SPY": self.dates[0], "NEW": self.dates[2]})
+        self.assertEqual(first_observations(pd.DataFrame()).nunique(), 0)
+
+    def test_common_start_is_the_first_date_with_every_asset(self):
+        prices = pd.DataFrame(
+            {"SPY": [1., 2., 3., 4.], "NEW": [None, 4., 5., 6.]}, index=self.dates,
+        )
+        self.assertEqual(common_start(prices), self.dates[1])
+        # A ratio without a paired quote that day moves the shared start later.
+        prices["SPY/QQQ"] = [1., None, 1., 1.]
+        self.assertEqual(common_start(prices), self.dates[2])
+
+    def test_no_common_start_without_overlapping_history(self):
+        prices = pd.DataFrame(
+            {"OLD": [1., 2., None, None], "NEW": [None, None, 5., 6.]}, index=self.dates,
+        )
+        self.assertIsNone(common_start(prices))
 
 
 class NormalizePricesTests(unittest.TestCase):

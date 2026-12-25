@@ -8,6 +8,7 @@ from typing import Callable, Optional
 
 import pandas as pd
 import yfinance as yf
+from yfinance.exceptions import YFTickerMissingError
 
 
 # yfinance 0.2.61 shares download state across threads.
@@ -19,17 +20,20 @@ def _download_quietly(download: Callable, tickers: str | list[str], **options) -
         return download(tickers, progress=False, **options)
 
 
-def ticker_has_recent_data(
-    symbol: str,
-    downloader: Optional[Callable] = None,
-) -> bool:
-    """Return whether Yahoo Finance has recent data for a ticker symbol."""
-    download = downloader or yf.download
+def ticker_has_recent_data(symbol: str, ticker_factory: Optional[Callable] = None) -> bool:
+    """Return whether Yahoo has recent data, or raise RuntimeError if the check failed."""
+    factory = ticker_factory or yf.Ticker
     try:
-        data = _download_quietly(download, symbol, period="5d")
-        return not data.empty
-    except Exception:
+        # yf.download() hides why a lookup failed, so read the ticker directly.
+        with _download_lock:
+            return not factory(symbol).history(period="5d", raise_errors=True).empty
+    except YFTickerMissingError:
         return False
+    except Exception as exc:
+        # yfinance 0.2.61 raises Yahoo's 404 for an unknown symbol as an HTTP error.
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            return False
+        raise RuntimeError(f"Yahoo Finance could not check {symbol}: {exc}") from exc
 
 
 def download_close_prices(
@@ -39,11 +43,17 @@ def download_close_prices(
     *,
     ending_date: Optional[str] = None,
     field: str = "Close",
+    adjusted: bool = True,
 ) -> pd.DataFrame:
-    """Download a Yahoo price field with an optional inclusive end date."""
+    """Download a Yahoo price field with an optional inclusive end date.
+
+    Adjusted prices account for splits and distributions such as dividends.
+    Unadjusted prices still account for splits.
+    """
     download = downloader or yf.download
     try:
-        download_options = {"start": starting_date}
+        # Set explicitly because yfinance has changed its default before.
+        download_options = {"start": starting_date, "auto_adjust": adjusted}
         if ending_date is not None:
             # Yahoo's end parameter is exclusive; dashboard dates are inclusive.
             download_options["end"] = (
@@ -81,7 +91,8 @@ def fetch_asset_name(symbol: str, ticker_factory: Optional[Callable] = None) -> 
 def fetch_asset_market(symbol: str) -> tuple[str, str]:
     """Return Yahoo's instrument type and exchange code when available."""
     try:
-        metadata = yf.Ticker(symbol).get_history_metadata()
+        with _download_lock:
+            metadata = yf.Ticker(symbol).get_history_metadata()
         return metadata.get("instrumentType", ""), metadata.get("exchangeName", "")
     except Exception:
         return "", ""
@@ -110,11 +121,13 @@ def fetch_current_prices(
         return {}
 
 
-def fetch_current_daily_prices(tickers: list[str], as_of: date) -> dict[str, float]:
-    """Get same-day daily prices for tickers without intraday bars."""
+def fetch_current_daily_prices(
+    tickers: list[str], as_of: date, *, adjusted: bool = True,
+) -> dict[str, float]:
+    """Get daily prices for a single date."""
     day = as_of.isoformat()
     try:
-        daily = download_close_prices(tickers, day, ending_date=day)
+        daily = download_close_prices(tickers, day, ending_date=day, adjusted=adjusted)
         return daily.loc[pd.Timestamp(as_of)].dropna().to_dict()
     except (KeyError, RuntimeError):
         return {}
