@@ -14,7 +14,7 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
 - Select SOXX or any of fifteen ratios directly in the asset picker (BTC/GOLD,
   BTC/QQQ, ETH/BTC, COPPER/GOLD, BTC/SPY, IWM/SPY, GOLD/SPY, QQQ/SPY,
   BTC/DXY, SOXX/QQQ, IGV/SOXX, IGV/QQQ, EFA/SPY, GOLD/SILVER,
-  and FDGRX/FBAKX for Fidelity Growth/Balanced). Closing Price displays the raw quotient. Normalized
+  and FDGRX/FBAKX for Fidelity Growth/Balanced). Price mode displays the quotient of the two closes. Normalized
   mode measures its change from the first paired observation. Ratios use
   matching dates, which can have different market closing times. Metals use
   Yahoo futures quotes. Moving averages use the ratio series itself.
@@ -25,8 +25,11 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   on or before the selected end date. IGV/SOXX requires strictly rising closing-ratio
   highs and lows across four consecutive five-session periods. IGV/QQQ requires a
   positive ratio return in each of those periods. Both flags appear for every chart selection.
-- Compare actual prices or normalized percentage returns.
-- Toggle a matching-color, dashed 200-day SMA for every asset in closing-price mode.
+- Compare prices or normalized percentage changes.
+- Switch **Return Basis** between total return (the default, adjusted for splits,
+  dividends and other distributions) and price return (adjusted for splits only).
+  See [Price basis](#price-basis).
+- Toggle a matching-color, dashed 200-day SMA for every asset in Price mode.
 - In **Add ticker**, enter a Yahoo Finance symbol or a pair such as `MSFT/AAPL`.
   The first symbol is divided by the second on dates with both prices. The app
   validates both symbols and keeps the ratio in the picker for the session.
@@ -50,7 +53,7 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
 - Check current prices every minute and redraw the chart when a reported price changes.
 - See a notice when normalized assets start on different dates, and optionally align
   them to a common start date.
-- Highlight individual series and sort the closing-price legend by latest value.
+- Highlight individual series and sort the Price mode legend by latest value.
 - Read ticker and return labels at line endpoints in normalized mode.
 - Cache historical downloads, ticker validation, and current quotes.
 
@@ -128,19 +131,47 @@ clearing the application cache alone does not necessarily restart the process.
 
 ## Data notes
 
+### Price basis
+
+**Return Basis** sets which Yahoo Finance prices the chart uses. It applies to both
+chart types.
+
+| Setting | yfinance request | Past prices are adjusted for | Labels |
+| --- | --- | --- | --- |
+| Total return (default) | `auto_adjust=True` | Splits, dividends and other distributions | Adjusted close |
+| Price return | `auto_adjust=False` | Splits only | Closing price |
+
+- Adjusted closes are not the prices quoted at the time. Each distribution lowers
+  all earlier prices, including those in a historical range that ended before it.
+  Neither setting shows pre-split quotes.
+- Normalized mode shows the change with distributions reinvested under total
+  return, and the change in price alone under price return.
+- Ratios divide two closes on the same basis. If one asset pays more than the other,
+  the total-return ratio differs from the ratio of quoted prices, and its trend can too.
+- Moving averages, the distance table, local trendlines, swing lows and Fibonacci
+  levels use the selected basis. A total-return SMA of a dividend payer is lower
+  than the usual SMA of closing prices, so its distance from the SMA is higher.
+  Use price return to compare levels with sources that quote unadjusted prices.
+- Previous and regular closes in the extended-hours tooltips also follow the setting.
+  They differ only when a distribution took effect after that close.
+- IGV signals always use adjusted closes, so the setting never changes them.
+- Assets without distributions, such as crypto, futures and `^TNX`, are the same on both.
+
+### Other notes
+
 - `^TNX` represents the 10-year Treasury yield in percent, not a bond price.
-  In closing-price mode, the chart identifies yield units when it is selected.
+  In Price mode, the chart identifies yield units when it is selected.
   Its normalized change is a relative change in yield, not a bond investment return.
 - FSELX is Fidelity's Select Semiconductors portfolio, displayed as Fidelity Semis.
 - The 200-day SMA uses 200 observed daily closes per asset (trading sessions for
   equities, calendar days for crypto), calculated before filling calendar gaps.
-  Enable **Show 200-day SMA** in **Closing Price (USD)** mode; it is disabled in
+  Enable **Show 200-day SMA** in **Price (USD)** mode; it is disabled in
   normalized mode. Hover highlights an asset's price and SMA together.
 - **Show 200-week SMA**, directly below the daily toggle, uses the last observed
   close per asset from each of 200 completed Monday–Sunday weeks. Dotted lines
   distinguish the weekly SMA from the dashed daily SMA.
-- **Show local top and bottom trendlines** is available for one ticker or ratio in Closing
-  Price mode over at least three months, including custom and YTD ranges.
+- **Show local top and bottom trendlines** is available for one ticker or ratio in Price
+  mode over at least three months, including custom and YTD ranges.
   **Pivot sensitivity** sets the number of completed sessions on each side
   (1–30). Defaults are 3 for 3 months, 5 for 6 months, 7 for 1 year, 15 for
   3 years and 20 for 5 years. Custom and YTD ranges use the closest preset
@@ -151,22 +182,22 @@ clearing the application cache alone does not necessarily restart the process.
   line of each color has a dashed extension. It follows the same slope for one
   calendar month from the last pivot. Hover for the confirmation date, which
   falls one sensitivity window after the pivot.
-- **Show weekly swing lows** is available for one ticker in Closing Price mode.
+- **Show weekly swing lows** is available for one ticker in Price mode.
   It uses the lowest daily low in each completed Monday–Sunday week. A swing low
   must be strictly below the lows of the two preceding and two following weeks.
   Up to three recent levels are shown, each starting at confirmation or at the
   start of the chart if confirmed earlier.
 - **Show Fibonacci retracements** adds the 38.2%, 50%, and 61.8% levels to
-  single-ticker Closing Price charts. It measures the move between the latest
+  single-ticker Price mode charts. It measures the move between the latest
   confirmed weekly pivot and the preceding opposite pivot. Both use the same
   two-week confirmation rule. Hover over a level to see the anchor dates and prices.
   **Show external retracements** independently adds the dotted 1.272 and 1.618
   levels beyond the original swing, using the same anchors.
-- The sortable **Distance from moving averages** table in Closing Price mode
+- The sortable **Distance from moving averages** table in Price mode
   compares the latest plotted value with both SMAs, even with the overlays off.
   Positive percentages indicate prices above the SMA. Blank cells indicate
   insufficient history or a zero average.
-- Closing Price mode downloads five extra years before the selected range for
+- Price mode downloads five extra years before the selected range for
   the SMA calculations. An asset needs 200 closes at the selected frequency
   before its SMA appears.
   Today's unfinished daily bar and current quotes are excluded; the latest
@@ -181,7 +212,7 @@ clearing the application cache alone does not necessarily restart the process.
   Prices carried across weekends and holidays count, but ratios need a paired quote
   on that date. Extended-hours markers use the same aligned baseline. If no date has
   a price for every asset, the chart keeps the default baselines and says so.
-  The toggle is off by default and disabled in **Closing Price (USD)** mode.
+  The toggle is off by default and disabled in **Price (USD)** mode.
 - Crypto trades continuously, while other assets follow their market calendars.
 - Requested ranges preserve weekend and holiday starts; unless aligned, each asset
   begins at its first available observation. MTD (Month to Date) starts on the first of the

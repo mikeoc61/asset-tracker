@@ -42,7 +42,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._assert_no_errors()
 
     @staticmethod
-    def _history(tickers, starting_date, *, ending_date):
+    def _history(tickers, starting_date, *, ending_date, adjusted=True):
         start, end = pd.Timestamp(starting_date), pd.Timestamp(ending_date)
         dates = sorted({start - pd.Timedelta(days=1), start, end, end + pd.Timedelta(days=1)})
         # Include out-of-range rows to also verify the dashboard's final filter.
@@ -83,7 +83,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         days = recent_equity_closes(end).index[-21:]
         prices = pd.DataFrame({"IGV": range(100, 121), "QQQ": 100., "SOXX": 100.}, index=days)
 
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             if "IGV" in tickers:
                 return prices
             return self._history(tickers, starting_date, ending_date=ending_date)
@@ -108,7 +108,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertTrue(any("IGV/SOXX · Inactive" in m.value for m in self.app.caption))
 
     def test_ratio_picker_uses_shared_sources_and_both_chart_modes(self):
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             dates = pd.to_datetime([self.start, self.end])
             return pd.DataFrame({"SOXX": [50., 90.], "QQQ": [100., 120.]}, index=dates)
 
@@ -116,12 +116,12 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._choose_custom(self.start, self.end, ["SOXX/QQQ", "SOXX"])
         self._assert_no_errors()
         self.assertEqual(self.download.call_args.args[0], ["QQQ", "SOXX"])
-        note = "Closing Price shows raw ratios."
+        note = "Price mode shows ratios of dividend-adjusted closes."
         self.assertFalse(any(c.value.startswith(note) for c in self.app.sidebar.caption))
         self.assertTrue(any(c.value.startswith(note) for c in self.app.main.caption))
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [0., 50.])
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self._assert_no_errors()
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [.5, .75])
@@ -131,7 +131,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertFalse(any(c.value.startswith(note) for c in self.app.caption))
 
     def test_invert_ratios_independently_in_both_modes(self):
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             return pd.DataFrame(
                 {"GC=F": [4000., 4000.], "SI=F": [40., 50.], "SPY": [500., 400.]},
                 index=pd.to_datetime([self.start, self.end]),
@@ -151,7 +151,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertAlmostEqual(values["SILVER/GOLD"], 25.)
         self.assertAlmostEqual(values["GOLD/SPY"], 25.)
         self.assertAlmostEqual(values["SPY"], -20.)
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self.app.toggle(key="invert_GOLD/SPY").set_value(True).run()
         self._assert_no_errors()
         _, frame = self._chart_data()
@@ -162,7 +162,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(frame.groupby("Asset")["Value"].last()["GOLD/SILVER"], 80.)
 
     def test_gold_silver_replaces_inverse_ratio_in_picker(self):
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             return pd.DataFrame(
                 {"GC=F": [4000., 4200.], "SI=F": [40., 35.]},
                 index=pd.to_datetime([self.start, self.end]),
@@ -175,12 +175,12 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertNotIn("SILVER/GOLD", self.app.multiselect[0].options)
         self.assertEqual(self.app.multiselect[0].options.count("GOLD/SILVER"), 1)
         self.assertAlmostEqual(self._chart_data()[1]["Value"].iloc[-1], 20.)
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self._assert_no_errors()
         self.assertEqual(self._chart_data()[1]["Value"].tolist(), [100., 120.])
 
     def test_fidelity_growth_balanced_ratio(self):
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             return pd.DataFrame(
                 {"FDGRX": [40., 75.], "FBAKX": [20., 30.]},
                 index=pd.to_datetime([self.start, self.end]),
@@ -192,14 +192,14 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._assert_no_errors()
         self.assertEqual(self.download.call_args.args[0], ["FBAKX", "FDGRX"])
         self.assertEqual(self._chart_data()[1]["Value"].tolist(), [0., 25.])
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self._assert_no_errors()
         self.assertEqual(self._chart_data()[1]["Value"].tolist(), [2., 2.5])
 
     def test_ratio_trendlines_use_paired_closes_only(self):
         dates = pd.bdate_range("2024-01-01", "2024-04-01")
 
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             frame = pd.DataFrame({"SOXX": 50., "QQQ": 100.}, index=dates)
             frame.iloc[[10, 30], 0] = [60., 70.]
             frame.iloc[[20, 40], 1] = [125., 200.]
@@ -209,7 +209,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.download.side_effect = history
         self._choose_custom(dates[0].date(), dates[-1].date(), ["SOXX/QQQ"])
         self.assertTrue(self.app.toggle(key="show_local_pivots").disabled)
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self.assertTrue(self.app.toggle(key="show_swing_lows").disabled)
         self.assertTrue(self.app.toggle(key="show_fibonacci").disabled)
         toggle = self.app.toggle(key="show_local_pivots")
@@ -237,7 +237,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
     def test_historical_range_is_inclusive_in_both_modes_and_skips_current_quotes(self):
         self.quotes.reset_mock()
 
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             first_close = max(starting_date, self.start.isoformat())
             return self._history(tickers, first_close, ending_date=ending_date)
 
@@ -245,7 +245,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._choose_custom(self.start, self.end, ["SPY", "BTC-USD"])
         self._assert_no_errors()
         self.download.assert_called_with(
-            ["BTC-USD", "SPY"], self.start.isoformat(), ending_date=self.end.isoformat(),
+            ["BTC-USD", "SPY"], self.start.isoformat(), ending_date=self.end.isoformat(), adjusted=True,
         )
         self.quotes.assert_not_called()
         _, data = self._chart_data()
@@ -260,7 +260,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             [caption.value for caption in self.app.caption],
         )
 
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self._assert_no_errors()
         _, data = self._chart_data()
         self.assertEqual(set(data["Value"]), {100.0, 120.0})
@@ -269,7 +269,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.quotes.assert_not_called()
 
     def test_custom_ratio_add_reverse_and_reselect(self):
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             values = {"MSFT": [100., 150.], "AAPL": [50., 60.]}
             return pd.DataFrame({t: values.get(t, [10., 20.]) for t in tickers},
                                 index=pd.to_datetime([self.start, self.end]))
@@ -287,13 +287,13 @@ class CustomDateRangeAppTests(unittest.TestCase):
             _, frame = self._chart_data()
             self.assertEqual(frame.loc[frame.Asset == "MSFT/AAPL", "Value"].tolist(), [0., 25.])
             self.app.multiselect[0].set_value(["MSFT/AAPL"]).run()
-            self.app.radio[0].set_value("Closing Price (USD)").run()
+            self.app.radio[0].set_value("Price (USD)").run()
             self.app.text_input(key="user_input").set_value("AAPL/MSFT").run()
             self._assert_no_errors()
             self.assertTrue(self.app.toggle(key="invert_MSFT/AAPL").value)
             self.assertNotIn("AAPL/MSFT", self.app.multiselect[0].options)
             spec, frame = self._chart_data()
-            self.assertEqual(spec["layer"][0]["encoding"]["y"]["title"], "Ratio")
+            self.assertEqual(spec["layer"][0]["encoding"]["y"]["title"], "Ratio of adjusted closes")
             self.assertEqual(frame["Value"].tolist(), [.5, .4])
             self.app.multiselect[0].set_value(["SPY"]).run()
             self.app.text_input(key="user_input").set_value("MSFT/AAPL").run()
@@ -351,7 +351,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(self.download.call_count, calls)
 
     def test_sma_toggle_history_modes_and_live_quote_exclusion(self):
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             dates = pd.date_range(starting_date, ending_date)
             return pd.DataFrame({ticker: 100.0 for ticker in tickers}, index=dates)
 
@@ -360,7 +360,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._choose_custom(self.today - timedelta(days=7), self.today, ["SPY", "BTC-USD"])
         self.assertTrue(self.app.toggle(key="show_sma").disabled)
         self.assertFalse(self.app.toggle(key="show_sma").value)
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         spec, original = self._chart_data()
         self.assertEqual(len(spec["layer"]), 2)
         distances = self.app.dataframe[0].value.set_index("Ticker")
@@ -392,7 +392,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertTrue(self.app.toggle(key="show_sma").disabled)
         spec, _ = self._chart_data()
         self.assertFalse(any(layer["mark"].get("strokeDash") == [6, 4] for layer in spec["layer"]))
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self.assertTrue(self.app.toggle(key="show_sma").value)
         self.app.toggle(key="show_sma").set_value(False).run()
         self._assert_no_errors()
@@ -400,7 +400,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(len(spec["layer"]), 2)
 
     def test_weekly_sma_toggle_can_run_alone_or_with_daily_sma(self):
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             dates = pd.date_range(starting_date, ending_date)
             return pd.DataFrame({ticker: 100.0 for ticker in tickers}, index=dates)
 
@@ -411,7 +411,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         weekly = self.app.toggle(key="show_weekly_sma")
         self.assertEqual(self.app.toggle(key="show_weekly_sma").label, "Show 200-week SMA")
         self.assertTrue(weekly.disabled)
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self.app.toggle(key="show_weekly_sma").set_value(True).run()
         self._assert_no_errors()
         self.assertEqual(
@@ -421,7 +421,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(len(spec["layer"]), 3)
         self.assertEqual(spec["layer"][2]["mark"]["strokeDash"], [2, 4])
         self.assertEqual(
-            spec["layer"][2]["encoding"]["tooltip"][-1]["title"], "200-week SMA (USD)",
+            spec["layer"][2]["encoding"]["tooltip"][-1]["title"], "200-week SMA (adjusted, USD)",
         )
 
         self.app.toggle(key="show_sma").set_value(True).run()
@@ -437,7 +437,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(self.download.call_count, calls)
 
     def test_local_trendlines_require_three_months_and_single_price_view(self):
-        def history(tickers, starting_date, *, ending_date, field="Close"):
+        def history(tickers, starting_date, *, ending_date, field="Close", adjusted=True):
             dates = pd.bdate_range("2024-01-01", "2024-04-01")
             frame = pd.DataFrame(100., index=dates, columns=tickers)
             if field == "High":
@@ -448,7 +448,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         start, end = pd.Timestamp("2024-01-01").date(), pd.Timestamp("2024-04-01").date()
         self._choose_custom(start, end, ["SPY"])
         self.assertTrue(self.app.toggle(key="show_local_pivots").disabled)
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         toggle = self.app.toggle(key="show_local_pivots")
         self.assertFalse(toggle.disabled)
         toggle.set_value(True).run()
@@ -466,8 +466,102 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertTrue(self.app.toggle(key="show_local_pivots").disabled)
         self.assertEqual(len(self._chart_data()[0]["layer"]), 2)
 
+    def _basis_history(self, tickers, starting_date, *, ending_date, field="Close", adjusted=True):
+        # SPY pays a distribution at the end of January 2024. QQQ pays nothing.
+        # The adjustment scales SPY's earlier prices by 0.8.
+        dates = pd.bdate_range(starting_date, ending_date)
+        frame = pd.DataFrame(100., index=dates, columns=tickers)
+        if "SPY" in frame:
+            frame.loc[dates >= "2024-02-01", "SPY"] = 110.
+            if adjusted:
+                frame.loc[dates < "2024-02-01", "SPY"] *= 0.8
+        return frame
+
+    def test_return_basis_switches_values_labels_and_moving_averages(self):
+        self.download.side_effect = self._basis_history
+        start, end = pd.Timestamp("2024-01-02").date(), pd.Timestamp("2024-02-15").date()
+        self._choose_custom(start, end, ["SPY", "QQQ"])
+        self._assert_no_errors()
+        basis = self.app.radio(key="return_basis")
+        self.assertEqual(basis.value, "Total return")
+
+        expected = {
+            "Total return": {"first": 80., "change": 37.5, "axis": "Adjusted close (USD)",
+                             "normalized": "% Change (total return)", "sma": "200-day SMA (adjusted, USD)"},
+            "Price return": {"first": 100., "change": 10., "axis": "Closing price (USD)",
+                             "normalized": "% Change (price return)", "sma": "200-day SMA (USD)"},
+        }
+        for name, values in expected.items():
+            with self.subTest(basis=name):
+                self.app.radio(key="return_basis").set_value(name)
+                self.app.radio[0].set_value("Normalized % Change").run()
+                self._assert_no_errors()
+                spec, data = self._chart_data()
+                self.assertEqual(spec["layer"][0]["encoding"]["y"]["title"], values["normalized"])
+                latest = data.groupby("Asset")["Value"].last()
+                self.assertAlmostEqual(latest["SPY"], values["change"])
+                self.assertAlmostEqual(latest["QQQ"], 0)
+                self.assertTrue(any(c.value.startswith(f"{name}:") for c in self.app.caption))
+
+                self.app.radio[0].set_value("Price (USD)").run()
+                self.app.toggle(key="show_sma").set_value(True).run()
+                self._assert_no_errors()
+                spec, data = self._chart_data()
+                self.assertEqual(spec["layer"][0]["encoding"]["y"]["title"], values["axis"])
+                self.assertEqual(spec["layer"][2]["encoding"]["tooltip"][-1]["title"], values["sma"])
+                spy = data.loc[data["Asset"] == "SPY", "Value"]
+                self.assertEqual([spy.iloc[0], spy.iloc[-1]], [values["first"], 110.])
+                # Eleven of the 200 averaged closes follow the distribution.
+                average = (189 * values["first"] + 11 * 110) / 200
+                distances = self.app.dataframe[0].value.set_index("Ticker")
+                self.assertAlmostEqual(
+                    distances.at["SPY", "200-day SMA"], (110 / average - 1) * 100,
+                )
+                self.assertAlmostEqual(distances.at["QQQ", "200-day SMA"], 0)
+
+        # The IGV definition does not follow the chart's basis.
+        signal_calls = [c for c in self.download.call_args_list if "IGV" in c.args[0]]
+        self.assertTrue(signal_calls)
+        self.assertTrue(all(c.kwargs["adjusted"] for c in signal_calls))
+
+    def test_return_basis_applies_to_ratios(self):
+        self.download.side_effect = self._basis_history
+        start, end = pd.Timestamp("2024-01-02").date(), pd.Timestamp("2024-02-15").date()
+        self._choose_custom(start, end, ["QQQ/SPY"])
+        self.app.radio[0].set_value("Price (USD)").run()
+        for name, first, title, closes in (
+            ("Total return", 1.25, "Ratio of adjusted closes", "dividend-adjusted closes"),
+            ("Price return", 1.0, "Ratio of closing prices", "closing prices"),
+        ):
+            with self.subTest(basis=name):
+                self.app.radio(key="return_basis").set_value(name).run()
+                self._assert_no_errors()
+                spec, data = self._chart_data()
+                self.assertEqual(spec["layer"][0]["encoding"]["y"]["title"], title)
+                self.assertAlmostEqual(data["Value"].iloc[0], first)
+                self.assertAlmostEqual(data["Value"].iloc[-1], 100 / 110)
+                self.assertTrue(any(f"ratios of {closes}." in c.value for c in self.app.caption))
+
+    def test_return_basis_applies_to_daily_high_and_low_overlays(self):
+        self.download.side_effect = self._basis_history
+        start, end = pd.Timestamp("2024-01-02").date(), pd.Timestamp("2024-05-15").date()
+        self._choose_custom(start, end, ["SPY"])
+        self.app.radio[0].set_value("Price (USD)").run()
+        for key in ("show_swing_lows", "show_fibonacci", "show_local_pivots"):
+            self.app.toggle(key=key).set_value(True)
+        self.app.run()
+        for name, adjusted in (("Total return", True), ("Price return", False)):
+            with self.subTest(basis=name):
+                st.cache_data.clear()
+                self.download.reset_mock()
+                self.app.radio(key="return_basis").set_value(name).run()
+                self._assert_no_errors()
+                calls = [c.kwargs for c in self.download.call_args_list if c.args[0] == ["SPY"]]
+                self.assertEqual({c.get("field", "Close") for c in calls}, {"Close", "Low", "High"})
+                self.assertEqual({c["adjusted"] for c in calls}, {adjusted})
+
     def test_weekly_swing_lows_use_intraday_lows_and_start_at_confirmation(self):
-        def history(tickers, starting_date, *, ending_date, field="Close"):
+        def history(tickers, starting_date, *, ending_date, field="Close", adjusted=True):
             if field == "Low":
                 return pd.DataFrame(
                     {"SPY": [18, 15, 10, 13, 16, 12, 8, 11]},
@@ -494,7 +588,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertTrue(self.app.toggle(key="show_swing_lows").disabled)
         self.assertTrue(self.app.toggle(key="show_fibonacci").disabled)
         self.assertTrue(self.app.toggle(key="show_external_fibonacci").disabled)
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         toggle = self.app.toggle(key="show_swing_lows")
         self.assertFalse(toggle.disabled)
         toggle.set_value(True).run()
@@ -619,7 +713,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
 
         self._assert_no_errors()
         self.quotes.assert_not_called()
-        self.daily_prices.assert_called_once_with(["FDGRX"], self.today)
+        self.daily_prices.assert_called_once_with(["FDGRX"], self.today, adjusted=True)
         _, data = self._chart_data()
         self.assertAlmostEqual(data["Value"].iloc[-1], 25.0)
 
@@ -628,7 +722,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
 
         now = datetime(2026, 12, 9, 4, 15, tzinfo=EASTERN)
         opening = now.replace(minute=0)
-        self.daily_prices.side_effect = lambda symbols, day: {"SPY": 150.0} if day < now.date() else {}
+        self.daily_prices.side_effect = lambda symbols, day, *, adjusted: {"SPY": 150.0} if day < now.date() else {}
         self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
 
         class FrozenDateTime(datetime):
@@ -642,7 +736,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self._choose_custom(now.date() - timedelta(days=7), now.date(), ["SPY"])
             self._assert_no_errors()
             self.assertEqual(fetch.call_args.args[-2:], (opening, opening))
-            self.daily_prices.assert_any_call(["SPY"], now.date() - timedelta(days=1))
+            self.daily_prices.assert_any_call(["SPY"], now.date() - timedelta(days=1), adjusted=True)
             spec, regular = self._chart_data()
             self.assertAlmostEqual(regular["Value"].iloc[-1], 20.0)
             point = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == "triangle-up")
@@ -676,7 +770,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
         self.quotes.return_value = {"SPY": 131.0}
 
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             data = self._history(tickers, starting_date, ending_date=ending_date)
             return data.loc[data.index < pd.Timestamp(now.date())]
 
@@ -869,7 +963,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self.assertEqual(point["AfterHoursChange"], 6.0)
             self.assertAlmostEqual(point["AfterHoursReturn"], 0.05)
 
-            self.app.radio[0].set_value("Closing Price (USD)").run()
+            self.app.radio[0].set_value("Price (USD)").run()
             self._assert_no_errors()
             spec, data = self._chart_data()
             self.assertEqual(data["Value"].iloc[-1], 120.0)
@@ -899,7 +993,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             def now(cls, tz=None):
                 return now.astimezone(tz) if tz else now.replace(tzinfo=None)
 
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             return pd.DataFrame(
                 {ticker: prices.get(ticker, 100.0) for ticker in tickers},
                 index=pd.bdate_range(starting_date, ending_date),
@@ -914,7 +1008,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             "datetime.datetime", FrozenDateTime,
         ), patch("btc_macro.alpaca.latest_session_bars", side_effect=bars):
             self._choose_custom(now.date() - timedelta(days=7), now.date(), list(prices))
-            self.app.radio[0].set_value("Closing Price (USD)").run()
+            self.app.radio[0].set_value("Price (USD)").run()
             self.app.secrets["alpaca"] = {"key": "test-key", "secret": "test-secret"}
             self.app.toggle(key="show_weekly_sma").set_value(True).run()
             self._assert_no_errors()
@@ -992,7 +1086,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
 
     def _staggered_history(self, new_start, *, old_end=None):
         """Give SPY the full range and NEW prices from a later date."""
-        def history(tickers, starting_date, *, ending_date):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
             dates = pd.date_range(self.start, self.end)
             frame = pd.DataFrame({"SPY": range(100, 100 + len(dates)), "NEW": 50.}, index=dates, dtype=float)
             frame.loc[frame.index < pd.Timestamp(new_start), "NEW"] = float("nan")
@@ -1037,7 +1131,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertAlmostEqual(values.last()["NEW"], 20.)
 
         # Closing prices are never trimmed or annotated.
-        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.radio[0].set_value("Price (USD)").run()
         self._assert_no_errors()
         self.assertTrue(self.app.toggle(key="align_start").disabled)
         self.assertEqual(self._notices("warning") + self._notices("caption"), [])

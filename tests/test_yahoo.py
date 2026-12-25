@@ -105,7 +105,7 @@ class YahooAccessTests(unittest.TestCase):
         self.assertEqual(result.columns.tolist(), ["SPY"])
         self.assertEqual(
             calls,
-            [(["SPY"], {"start": "2025-01-01", "progress": False})],
+            [(["SPY"], {"start": "2025-01-01", "auto_adjust": True, "progress": False})],
         )
 
     def test_empty_download_has_a_clear_error(self):
@@ -124,7 +124,7 @@ class YahooAccessTests(unittest.TestCase):
         )
 
         downloader.assert_called_once_with(
-            ["SPY"], start="2025-12-01", end="2026-01-01", progress=False,
+            ["SPY"], start="2025-12-01", end="2026-01-01", auto_adjust=True, progress=False,
         )
 
     def test_download_accepts_a_single_day_range(self):
@@ -136,8 +136,16 @@ class YahooAccessTests(unittest.TestCase):
         )
 
         downloader.assert_called_once_with(
-            ["SPY"], start="2025-01-02", end="2025-01-03", progress=False,
+            ["SPY"], start="2025-01-02", end="2025-01-03", auto_adjust=True, progress=False,
         )
+
+    def test_download_requests_the_chosen_price_basis_explicitly(self):
+        response = pd.DataFrame({"Close": [100.0]}, index=pd.to_datetime(["2025-01-02"]))
+        for adjusted in (True, False):
+            with self.subTest(adjusted=adjusted):
+                downloader = Mock(return_value=response)
+                download_close_prices(["SPY"], "2025-01-02", downloader, adjusted=adjusted)
+                self.assertIs(downloader.call_args.kwargs["auto_adjust"], adjusted)
 
     def test_ticker_validation_handles_success_and_failure(self):
         valid = lambda *args, **kwargs: pd.DataFrame({"Close": [100.0]})

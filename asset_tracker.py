@@ -7,6 +7,7 @@ price trends, correlations, and normalized percentage changes over customizable 
 
 Features:
 - Interactive chart with optional normalization (percent change from baseline)
+- Total return (dividend-adjusted) or price return (split-adjusted only)
 - Sidebar toggles to include/exclude individual tickers
 - Preset and custom date ranges with inclusive start and end dates
 
@@ -137,17 +138,21 @@ for symbol in st.session_state.ticker_list:
 
 # --- Fetch Ticker Price Data ---
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_yf_data(sel_tickers_key: tuple[str, ...], starting_date: str, ending_date: str):
-    """Cache closing prices by tickers and both inclusive date bounds."""
+def get_yf_data(
+    sel_tickers_key: tuple[str, ...], starting_date: str, ending_date: str, adjusted: bool,
+):
+    """Cache closing prices by tickers, both inclusive date bounds and price basis."""
     return download_close_prices(
-        list(sel_tickers_key), starting_date, ending_date=ending_date,
+        list(sel_tickers_key), starting_date, ending_date=ending_date, adjusted=adjusted,
     )
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_daily_extreme(ticker: str, starting_date: str, ending_date: str, field: str):
+def get_daily_extreme(
+    ticker: str, starting_date: str, ending_date: str, field: str, adjusted: bool,
+):
     return download_close_prices(
-        [ticker], starting_date, ending_date=ending_date, field=field,
+        [ticker], starting_date, ending_date=ending_date, field=field, adjusted=adjusted,
     )[ticker]
 
 
@@ -159,10 +164,13 @@ def get_current_prices(tickers_key: tuple[str, ...], as_of: date, timezone: str)
 
 @st.cache_data(ttl=295, show_spinner=False)
 def get_current_daily_prices(
-    tickers_key: tuple[str, ...], as_of: date, *, after_close: bool = False,
+    tickers_key: tuple[str, ...], as_of: date, *, after_close: bool = False, adjusted: bool = True,
 ) -> dict[str, float]:
-    """Cache post-close prices separately from any earlier partial daily bars."""
-    return fetch_current_daily_prices(list(tickers_key), as_of)
+    """Cache post-close prices separately from any earlier partial daily bars.
+
+    The basis matters only for past dates: today's price has no later dividend to adjust for.
+    """
+    return fetch_current_daily_prices(list(tickers_key), as_of, adjusted=adjusted)
 
 
 @st.cache_data(ttl=55, show_spinner=False)
@@ -285,7 +293,12 @@ with st.sidebar:
     if msg and time.time() < expires:
         st.error(msg)
     st.divider()
-    view = st.radio("Chart Type", ["Closing Price (USD)", "Normalized % Change"], index=1)
+    view = st.radio("Chart Type", ["Price (USD)", "Normalized % Change"], index=1)
+    adjusted = st.radio(
+        "Return Basis", ["Total return", "Price return"], key="return_basis",
+        help="Total return adjusts past prices for splits, dividends and other distributions. "
+        "Price return adjusts for splits only. Applies to both chart types, ratios and all overlays.",
+    ) == "Total return"
     align_enabled = st.toggle(
         "Align to common start date", value=False, key="align_start",
         disabled=view != "Normalized % Change",
@@ -303,18 +316,18 @@ with st.sidebar:
         help="Average of the last available close in each of 200 completed Monday–Sunday weeks.",
     )
     has_ratios = any("/" in name for name in chart_assets)
-    single_price_chart = view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1
+    single_price_chart = view == "Price (USD)" and len(st.session_state.selected_assets) == 1
     single_ticker = single_price_chart and not has_ratios
     swing_lows_enabled = st.toggle(
         "Show weekly swing lows", key="show_swing_lows",
         disabled=not single_ticker,
-        help="Available for one ticker in Closing Price mode. Shows up to three weekly lows "
+        help="Available for one ticker in Price mode. Shows up to three weekly lows "
         "confirmed by two higher weekly lows on each side.",
     )
     fibonacci_enabled = st.toggle(
         "Show Fibonacci retracements", key="show_fibonacci",
         disabled=not single_ticker,
-        help="Available for one ticker in Closing Price mode. Measures the most recent move "
+        help="Available for one ticker in Price mode. Measures the most recent move "
         "between a confirmed weekly swing high and low.",
     )
     external_fibonacci_enabled = st.toggle(
@@ -323,7 +336,7 @@ with st.sidebar:
         help="Shows the 1.272 and 1.618 levels beyond the original weekly swing.",
     )
     if view == "Normalized % Change":
-        st.caption("SMAs are available in Closing Price (USD) mode.")
+        st.caption("SMAs are available in Price (USD) mode.")
 
 try:
     start_date, end_date = resolve_date_range(
@@ -339,7 +352,7 @@ pivots_available = single_price_chart and (
 pivots_enabled = st.sidebar.toggle(
     "Show local top and bottom trendlines", key="show_local_pivots",
     disabled=not pivots_available,
-    help="Select one ticker or ratio in Closing Price mode and a range of at least three months. "
+    help="Select one ticker or ratio in Price mode and a range of at least three months. "
     "Compare daily highs and lows (daily closes for ratios) with the surrounding completed sessions. "
     "Only the latest high and low trendlines extend one month beyond their last pivot.",
 ) and pivots_available
@@ -392,7 +405,7 @@ def read_pre_open_bars(now: datetime, eastern_date: date, regular_prices: dict[s
                 closes = {}
                 if session == "pre-market" and bars:
                     previous_day = previous_equity_trading_day(opening.date())
-                    closes = get_current_daily_prices(tuple(sorted(bars)), previous_day, after_close=True)
+                    closes = get_current_daily_prices(tuple(sorted(bars)), previous_day, after_close=True, adjusted=adjusted)
                 return (session, bars, closes), note
     return (None, {}, {}), None
 
@@ -444,7 +457,9 @@ def read_after_hours_quotes(
     if not bars:
         return {}, note
 
-    closes = get_current_daily_prices(tuple(sorted(bars)), opening.date(), after_close=True)
+    closes = get_current_daily_prices(
+        tuple(sorted(bars)), opening.date(), after_close=True, adjusted=adjusted,
+    )
     return {
         ticker: (timestamp, price, closes.get(ticker))
         for ticker, (timestamp, price) in bars.items()
@@ -616,13 +631,15 @@ def render_igv_signals():
     try:
         prices = get_yf_data(
             ("IGV", "QQQ", "SOXX"), sessions[0].date().isoformat(), sessions[-1].date().isoformat(),
+            adjusted=True,
         )
     except RuntimeError:
         st.caption("IGV signals unavailable because closing prices could not be downloaded.")
         return
 
     flags = igv_signals(prices, sessions)
-    st.caption(f"Through the {sessions[-1]:%Y-%m-%d} U.S. market close.")
+    st.caption(f"Through the {sessions[-1]:%Y-%m-%d} U.S. market close. "
+               "Always uses dividend-adjusted closes, regardless of the return basis.")
     for ratio, rule in (
         ("IGV/SOXX", "Both the highest and lowest closing ratios rise across four consecutive five-session periods."),
         ("IGV/QQQ", "IGV outperforms QQQ in each of four consecutive five-session periods."),
@@ -650,14 +667,14 @@ def render_comparison():
 
         # Downloading once also verifies connectivity and identifies missing tickers.
         status.write(f"Downloading price data: {', '.join(selected_assets)}")
-        # Both averages power the Closing Price table, even with overlays disabled.
+        # Both averages power the Price mode table, even with overlays disabled.
         fetch_start = start_date if is_norm else start_date - timedelta(days=5 * 365)
         start_key = fetch_start.isoformat()
         end_key = end_date.isoformat()
 
         download_error = None
         try:
-            data = get_yf_data(tickers_key, start_key, end_key)
+            data = get_yf_data(tickers_key, start_key, end_key, adjusted)
         except RuntimeError as e:
             if start_date != local_today:
                 st.error(f"Download failed: {e}")
@@ -802,7 +819,7 @@ def render_comparison():
         show_fibonacci = fibonacci_enabled or external_fibonacci_enabled
         if single_ticker and (swing_lows_enabled or show_fibonacci or pivots_enabled):
             try:
-                daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low")
+                daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low", adjusted)
             except RuntimeError:
                 st.warning("Daily low prices could not be downloaded for the selected overlays.")
 
@@ -815,7 +832,7 @@ def render_comparison():
 
         if daily_lows is not None and (show_fibonacci or pivots_enabled):
             try:
-                daily_highs = get_daily_extreme(selected_assets[0], start_key, end_key, "High")
+                daily_highs = get_daily_extreme(selected_assets[0], start_key, end_key, "High", adjusted)
             except RuntimeError:
                 st.warning("Daily high prices could not be downloaded for the selected overlays.")
             else:
@@ -847,14 +864,21 @@ def render_comparison():
             pre_open_points=pre_open_points,
             pre_open_session=session,
             after_hours_points=after_hours_points,
+            adjusted=adjusted,
             **overlays,
         )
 
     status_ph.empty()
 
     chart_ph.altair_chart(chart, width="stretch")
+    if adjusted:
+        st.caption("Total return: past prices are adjusted for splits, dividends and other distributions, "
+                   "so they can be lower than the prices quoted at the time.")
+    else:
+        st.caption("Price return: past prices are adjusted for splits only. Dividends are not included.")
     if any("/" in name for name in selected_assets):
-        st.caption("Closing Price shows raw ratios. Both assets need a quote on the same date. "
+        basis = "dividend-adjusted closes" if adjusted else "closing prices"
+        st.caption(f"Price mode shows ratios of {basis}. Both assets need a quote on the same date. "
                    "Gold, silver and copper use futures. Ratio trendlines use paired daily closes. "
                    "Weekly swing lows and Fibonacci levels require a single ordinary ticker.")
     if not after_hours_points.empty:
@@ -894,7 +918,8 @@ def render_comparison():
         )
         st.caption(
             "Uses the latest plotted value in the selected range, including intraday prices "
-            "when available. Positive values are above the SMA. Blank cells indicate an unavailable comparison."
+            f"when available. Prices and SMAs are {'dividend-adjusted' if adjusted else 'not dividend-adjusted'}. "
+            "Positive values are above the SMA. Blank cells indicate an unavailable comparison."
         )
 
     if end_date == local_today:
