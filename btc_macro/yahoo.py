@@ -8,6 +8,7 @@ from typing import Callable, Optional
 
 import pandas as pd
 import yfinance as yf
+from yfinance.exceptions import YFTickerMissingError
 
 
 # yfinance 0.2.61 shares download state across threads.
@@ -19,17 +20,20 @@ def _download_quietly(download: Callable, tickers: str | list[str], **options) -
         return download(tickers, progress=False, **options)
 
 
-def ticker_has_recent_data(
-    symbol: str,
-    downloader: Optional[Callable] = None,
-) -> bool:
-    """Return whether Yahoo Finance has recent data for a ticker symbol."""
-    download = downloader or yf.download
+def ticker_has_recent_data(symbol: str, ticker_factory: Optional[Callable] = None) -> bool:
+    """Return whether Yahoo has recent data, or raise RuntimeError if the check failed."""
+    factory = ticker_factory or yf.Ticker
     try:
-        data = _download_quietly(download, symbol, period="5d")
-        return not data.empty
-    except Exception:
+        # yf.download() hides why a lookup failed, so read the ticker directly.
+        with _download_lock:
+            return not factory(symbol).history(period="5d", raise_errors=True).empty
+    except YFTickerMissingError:
         return False
+    except Exception as exc:
+        # yfinance 0.2.61 raises Yahoo's 404 for an unknown symbol as an HTTP error.
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            return False
+        raise RuntimeError(f"Yahoo Finance could not check {symbol}: {exc}") from exc
 
 
 def download_close_prices(
@@ -87,7 +91,8 @@ def fetch_asset_name(symbol: str, ticker_factory: Optional[Callable] = None) -> 
 def fetch_asset_market(symbol: str) -> tuple[str, str]:
     """Return Yahoo's instrument type and exchange code when available."""
     try:
-        metadata = yf.Ticker(symbol).get_history_metadata()
+        with _download_lock:
+            metadata = yf.Ticker(symbol).get_history_metadata()
         return metadata.get("instrumentType", ""), metadata.get("exchangeName", "")
     except Exception:
         return "", ""

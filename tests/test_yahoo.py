@@ -4,6 +4,8 @@ from unittest.mock import Mock
 
 import pandas as pd
 from pandas.testing import assert_frame_equal
+from requests import HTTPError
+from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
 from btc_macro.yahoo import (
     apply_current_prices,
@@ -147,14 +149,24 @@ class YahooAccessTests(unittest.TestCase):
                 download_close_prices(["SPY"], "2025-01-02", downloader, adjusted=adjusted)
                 self.assertIs(downloader.call_args.kwargs["auto_adjust"], adjusted)
 
-    def test_ticker_validation_handles_success_and_failure(self):
-        valid = lambda *args, **kwargs: pd.DataFrame({"Close": [100.0]})
+    def test_ticker_check_separates_missing_tickers_from_failed_requests(self):
+        history = Mock(return_value=pd.DataFrame({"Close": [100.0]}))
+        factory = Mock(return_value=Mock(history=history))
+        self.assertTrue(ticker_has_recent_data("SPY", factory))
 
-        def failing(*args, **kwargs):
-            raise ConnectionError("offline")
+        history.return_value = pd.DataFrame()
+        self.assertFalse(ticker_has_recent_data("SPY", factory))
+        history.side_effect = YFPricesMissingError("BAD", "")
+        self.assertFalse(ticker_has_recent_data("BAD", factory))
 
-        self.assertTrue(ticker_has_recent_data("SPY", valid))
-        self.assertFalse(ticker_has_recent_data("SPY", failing))
+        history.side_effect = HTTPError("HTTP Error 404", response=Mock(status_code=404))
+        self.assertFalse(ticker_has_recent_data("BAD", factory))
+
+        server_error = HTTPError("HTTP Error 502", response=Mock(status_code=502))
+        for error in (ConnectionError("offline"), YFRateLimitError(), server_error):
+            history.side_effect = error
+            with self.assertRaisesRegex(RuntimeError, "could not check SPY"):
+                ticker_has_recent_data("SPY", factory)
 
     def test_current_prices_use_each_tickers_latest_bar_on_the_dashboard_date(self):
         tickers = ["SPY", "BTC-USD", "FDGRX", "GC=F"]

@@ -114,37 +114,94 @@ def init_state():
 
 init_state()
 
-# --- Validate Ticker Symbol ---
+# --- Yahoo lookups ---
+# Yahoo failures can look like real answers. Each long-lived cache below raises
+# Unconfirmed for a doubtful result, because Streamlit does not cache exceptions.
+# The matching recent_* cache keeps that result briefly to limit repeat requests.
+class Unconfirmed(Exception):
+    """Yahoo's answer may be a temporary failure and must not be cached for long."""
+
+
 @st.cache_data(ttl=24*3600)
-def is_valid_ticker(symbol):
-    ''' Make a minimal request to validate ticker is valid '''
-    return ticker_has_recent_data(symbol)
+def confirm_ticker(symbol: str) -> None:
+    if not ticker_has_recent_data(symbol):
+        raise Unconfirmed(symbol)
 
 
-@st.cache_data(ttl=24*3600, show_spinner=False)
-def get_asset_name(symbol: str) -> str:
+@st.cache_data(ttl=300, show_spinner=False)
+def recent_asset_name(symbol: str) -> str:
     return fetch_asset_name(symbol)
 
 
 @st.cache_data(ttl=24*3600, show_spinner=False)
+def confirmed_asset_name(symbol: str) -> str:
+    name = recent_asset_name(symbol)
+    if name == symbol:
+        raise Unconfirmed(symbol)
+    return name
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def recent_asset_market(symbol: str) -> tuple[str, str]:
+    return fetch_asset_market(symbol)
+
+
+@st.cache_data(ttl=24*3600, show_spinner=False)
+def confirmed_asset_market(symbol: str) -> tuple[str, str]:
+    market = recent_asset_market(symbol)
+    if not any(market):
+        raise Unconfirmed(symbol)
+    return market
+
+
 def get_asset_market(symbol: str) -> tuple[str, str | None]:
-    return market_for_instrument(*fetch_asset_market(symbol))
+    try:
+        return market_for_instrument(*confirmed_asset_market(symbol))
+    except Unconfirmed:
+        return market_for_instrument("", "")
+
+
+def remember_asset_name(symbol: str):
+    # Without a name, the picker shows the symbol and a later run tries again.
+    try:
+        st.session_state.custom_asset_names[symbol] = confirmed_asset_name(symbol)
+    except Unconfirmed:
+        pass
 
 
 # Also resolve custom symbols added earlier in this browser session.
 for symbol in st.session_state.ticker_list:
     if "/" not in symbol and symbol not in ASSET_NAMES and symbol not in st.session_state.custom_asset_names:
-        st.session_state.custom_asset_names[symbol] = get_asset_name(symbol)
+        remember_asset_name(symbol)
 
 # --- Fetch Ticker Price Data ---
+@st.cache_data(ttl=60, show_spinner=False)
+def recent_yf_data(
+    sel_tickers_key: tuple[str, ...], starting_date: str, ending_date: str, adjusted: bool,
+):
+    return download_close_prices(
+        list(sel_tickers_key), starting_date, ending_date=ending_date, adjusted=adjusted,
+    )
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
+def complete_yf_data(
+    sel_tickers_key: tuple[str, ...], starting_date: str, ending_date: str, adjusted: bool,
+):
+    data = recent_yf_data(sel_tickers_key, starting_date, ending_date, adjusted)
+    if data.isna().all().any():
+        raise Unconfirmed("Some tickers have no prices.")
+    return data
+
+
 def get_yf_data(
     sel_tickers_key: tuple[str, ...], starting_date: str, ending_date: str, adjusted: bool,
 ):
     """Cache closing prices by tickers, both inclusive date bounds and price basis."""
-    return download_close_prices(
-        list(sel_tickers_key), starting_date, ending_date=ending_date, adjusted=adjusted,
-    )
+    try:
+        return complete_yf_data(sel_tickers_key, starting_date, ending_date, adjusted)
+    except Unconfirmed:
+        return recent_yf_data(sel_tickers_key, starting_date, ending_date, adjusted)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -227,14 +284,19 @@ def add_ticker():
         return
 
     for symbol in sources:
-        if not is_valid_ticker(symbol):
-            ticker_error(f"Sorry, {symbol} is not a valid ticker.")
+        try:
+            confirm_ticker(symbol)
+        except Unconfirmed:
+            ticker_error(f"Yahoo Finance has no recent prices for {symbol}. Check the symbol.")
+            return
+        except RuntimeError:
+            ticker_error(f"Yahoo Finance could not check {symbol} right now. Try again shortly.")
             return
 
     if is_ratio:
         st.session_state[f"invert_{name}"] = inverted
     elif name not in ASSET_NAMES:
-        st.session_state.custom_asset_names[name] = get_asset_name(name)
+        remember_asset_name(name)
     if name not in st.session_state.ticker_list:
         st.session_state.ticker_list.append(name)
     if name not in st.session_state.selected_assets:
@@ -655,6 +717,8 @@ def render_igv_signals():
 def render_comparison():
     notice_ph = st.empty()
     chart_ph = st.empty()
+    # Notices stay on the page. Anything written inside the status box is cleared with it.
+    notices = st.container()
     status_ph = st.empty()
 
     with status_ph.status("Fetching market data…", expanded=True) as status:
@@ -677,10 +741,18 @@ def render_comparison():
             data = get_yf_data(tickers_key, start_key, end_key, adjusted)
         except RuntimeError as e:
             if start_date != local_today:
-                st.error(f"Download failed: {e}")
+                st.error(f"Download failed for {', '.join(selected_assets)}: {e}")
                 st.stop()
             download_error = e
             data = pd.DataFrame(index=pd.DatetimeIndex([]), columns=tickers_key, dtype=float)
+
+        # Check before today's quotes are added: one quote would hide a missing history.
+        no_history = data.columns[data.isna().all()]
+        # A range of only today can rely on quotes before the first daily bar arrives.
+        lacks_history = [
+            name for name in selected_assets
+            if start_date != local_today and any(ticker in no_history for ticker in asset_sources(name))
+        ]
 
         current_prices = None
         pre_open = (None, {}, {})
@@ -718,7 +790,8 @@ def render_comparison():
                     # An extended-hours marker can be an asset's only price in the range.
                     if prices_with_selected[point.Asset].isna().all():
                         observed.loc[point.Date, point.Asset] = point.Value
-            observed = observed.sort_index().dropna(axis="columns", how="all")
+            # A failed download must not align the other assets to its lone quote from today.
+            observed = observed.drop(columns=lacks_history).sort_index().dropna(axis="columns", how="all")
             starts = first_observations(observed)
             starts_differ = starts.nunique() > 1
             if align_enabled and starts_differ:
@@ -743,13 +816,29 @@ def render_comparison():
         )
 
         if filtered_data.empty and download_error is not None:
-            st.error(f"Download failed: {download_error}")
+            st.error(f"Download failed for {', '.join(selected_assets)}: {download_error}")
             return current_prices, pre_open, after_hours_quotes
 
-        if all_nan_assets:
-            st.warning(
-                f"Removed asset(s) with no data in selected range: {', '.join(all_nan_assets)}"
-            )
+        missing = []
+        retry = False
+        for name in selected_assets:
+            legs = [ticker for ticker in asset_sources(name) if ticker in no_history]
+            if name in all_nan_assets or name in lacks_history:
+                missing.append(f"{name} ({', '.join(legs)})" if legs and "/" in name else name)
+                retry = retry or bool(legs)
+        if missing:
+            message = f"No price history in this range for: {', '.join(missing)}."
+            if retry:
+                message += (
+                    " Yahoo Finance returned nothing. This can be a temporary failure,"
+                    " or the asset may not have traded then."
+                )
+            notices.warning(message)
+            if retry:
+                notices.button(
+                    "Retry missing assets", key="retry_missing",
+                    on_click=recent_yf_data.clear, args=(tickers_key, start_key, end_key, adjusted),
+                )
 
         # Final guard: stop if nothing remains
         if filtered_data.empty:
@@ -804,7 +893,7 @@ def render_comparison():
             overlays[key] = aligned
             unavailable = aligned.columns[aligned.isna().all()].tolist()
             if unavailable:
-                st.caption(
+                notices.caption(
                     f"{label} unavailable "
                     f"(fewer than 200 {'weekly' if weekly else 'daily'} closes in fetched history): {', '.join(unavailable)}"
                 )
@@ -821,12 +910,12 @@ def render_comparison():
             try:
                 daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low", adjusted)
             except RuntimeError:
-                st.warning("Daily low prices could not be downloaded for the selected overlays.")
+                notices.warning("Daily low prices could not be downloaded for the selected overlays.")
 
         if daily_lows is not None and swing_lows_enabled:
             swing_lows = weekly_swing_lows(daily_lows, local_today, chart_data.index.max())
             if swing_lows.empty:
-                st.caption("No confirmed weekly swing lows are available by the chart’s final date.")
+                notices.caption("No confirmed weekly swing lows are available by the chart’s final date.")
             else:
                 overlays["swing_lows"] = swing_lows
 
@@ -834,7 +923,7 @@ def render_comparison():
             try:
                 daily_highs = get_daily_extreme(selected_assets[0], start_key, end_key, "High", adjusted)
             except RuntimeError:
-                st.warning("Daily high prices could not be downloaded for the selected overlays.")
+                notices.warning("Daily high prices could not be downloaded for the selected overlays.")
             else:
                 if pivots_enabled:
                     pivot_inputs = (daily_lows, daily_highs)
@@ -844,7 +933,7 @@ def render_comparison():
                         include_external=external_fibonacci_enabled,
                     )
                     if levels.empty:
-                        st.caption("No confirmed weekly high–low swing is available by the chart’s final date.")
+                        notices.caption("No confirmed weekly high–low swing is available by the chart’s final date.")
                     else:
                         if not fibonacci_enabled:
                             levels = levels.loc[levels["Ratio"] > 1]
@@ -855,7 +944,7 @@ def render_comparison():
                 *pivot_inputs, local_today, chart_data.index.min(), chart_data.index.max(), window=pivot_window,
             )
             if pivots.empty:
-                st.caption("No confirmed local tops or bottoms in this range.")
+                notices.caption("No confirmed local tops or bottoms in this range.")
             else:
                 overlays["pivot_points"] = pivots
 

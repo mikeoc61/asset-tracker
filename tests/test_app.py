@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,14 @@ APP_PATH = Path(__file__).resolve().parents[1] / "asset_tracker.py"
 
 class CustomDateRangeAppTests(unittest.TestCase):
     def setUp(self):
+        # Streamlit reads this timer when it creates a cache, so tests can expire entries.
+        self.cache_age = 0
+        timer_patch = patch(
+            "streamlit.runtime.caching.cache_utils.TTLCACHE_TIMER",
+            lambda: time.monotonic() + self.cache_age,
+        )
+        timer_patch.start()
+        self.addCleanup(timer_patch.stop)
         st.cache_data.clear()
         self.addCleanup(st.cache_data.clear)
         self.today = datetime.now(tzlocal.get_localzone()).date()
@@ -267,6 +276,147 @@ class CustomDateRangeAppTests(unittest.TestCase):
         distances = self.app.dataframe[0].value.set_index("Ticker")
         self.assertTrue(distances.isna().all().all())
         self.quotes.assert_not_called()
+
+    def _history_without(self, *missing):
+        """Simulate Yahoo answering for some tickers and silently omitting others."""
+        def history(tickers, starting_date, *, ending_date, field="Close", adjusted=True):
+            data = self._history(tickers, starting_date, ending_date=ending_date)
+            data[[ticker for ticker in tickers if ticker in missing]] = float("nan")
+            return data
+        return history
+
+    def test_missing_asset_is_named_and_retry_recovers_it(self):
+        self.download.side_effect = self._history_without("QQQ")
+        self._choose_custom(self.start, self.end, ["SPY", "QQQ"])
+        self._assert_no_errors()
+        self.assertEqual(set(self._chart_data()[1]["Asset"]), {"SPY"})
+        self.assertEqual(len(self.app.warning), 1)
+        self.assertIn("QQQ", self.app.warning[0].value)
+        self.assertNotIn("SPY", self.app.warning[0].value)
+
+        # Redraws share the short-lived result instead of sending more requests to Yahoo.
+        calls = self.download.call_count
+        self.app.run()
+        self.assertEqual(self.download.call_count, calls)
+        self.assertIn("QQQ", self.app.warning[0].value)
+
+        self.download.side_effect = self._history
+        self.app.button(key="retry_missing").click().run()
+        self._assert_no_errors()
+        self.assertEqual(list(self.app.warning), [])
+        self.assertEqual(set(self._chart_data()[1]["Asset"]), {"SPY", "QQQ"})
+
+    def test_incomplete_history_expires_without_a_retry_click(self):
+        self.download.side_effect = self._history_without("QQQ")
+        self._choose_custom(self.start, self.end, ["SPY", "QQQ"])
+        self.assertIn("QQQ", self.app.warning[0].value)
+        self.download.side_effect = self._history
+        self.cache_age = 61
+        self.app.run()
+        self.assertEqual(list(self.app.warning), [])
+        self.assertEqual(set(self._chart_data()[1]["Asset"]), {"SPY", "QQQ"})
+        calls = self.download.call_count
+        self.cache_age += 61
+        self.app.run()
+        self.assertEqual(self.download.call_count, calls)
+
+    def test_asset_with_only_older_history_is_named_without_a_retry(self):
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
+            data = self._history(tickers, starting_date, ending_date=ending_date)
+            data.loc[data.index >= pd.Timestamp(self.start), "QQQ"] = float("nan")
+            return data
+
+        self.download.side_effect = history
+        self.app.radio[0].set_value("Price (USD)").run()
+        self._choose_custom(self.start, self.end, ["SPY", "QQQ"])
+        self._assert_no_errors()
+        self.assertIn("for: QQQ.", self.app.warning[0].value)
+        self.assertNotIn("temporary", self.app.warning[0].value)
+        self.assertFalse(any(button.key == "retry_missing" for button in self.app.button))
+
+    def test_missing_ratio_leg_is_named(self):
+        self.download.side_effect = self._history_without("SI=F")
+        self._choose_custom(self.start, self.end, ["GOLD/SILVER", "SPY"])
+        self._assert_no_errors()
+        self.assertIn("GOLD/SILVER (SI=F)", self.app.warning[0].value)
+
+    def test_current_quote_does_not_hide_missing_history(self):
+        self.download.side_effect = self._history_without("QQQ")
+        self.quotes.return_value = {"SPY": 130.0, "QQQ": 140.0}
+        self._choose_custom(self.start, self.today, ["SPY", "QQQ"])
+        self._assert_no_errors()
+        self.assertIn("QQQ", self.app.warning[0].value)
+        self.assertNotIn("SPY", self.app.warning[0].value)
+        # Aligning to the lone quote would hide all of SPY's history.
+        self.app.toggle(key="align_start").set_value(True).run()
+        self._assert_no_errors()
+        _, frame = self._chart_data()
+        spy = frame.loc[frame.Asset == "SPY"]
+        self.assertEqual(pd.to_datetime(spy["Date"]).min().date(), self.start)
+
+    def test_total_download_failure_names_assets_and_is_not_cached(self):
+        self.download.side_effect = RuntimeError("rate limited")
+        self._choose_custom(self.start, self.end, ["SPY", "QQQ"])
+        self.assertIn("SPY, QQQ", self.app.error[0].value)
+        self.download.side_effect = self._history
+        self.app.run()
+        self._assert_no_errors()
+        self.assertEqual(set(self._chart_data()[1]["Asset"]), {"SPY", "QQQ"})
+
+    def test_failed_overlay_download_warning_stays_visible(self):
+        def history(tickers, starting_date, *, ending_date, field="Close", adjusted=True):
+            if field == "Low":
+                raise RuntimeError("offline")
+            return self._history(tickers, starting_date, ending_date=ending_date)
+
+        self.download.side_effect = history
+        self._choose_custom(self.start, self.end, ["SPY"])
+        self.app.radio[0].set_value("Price (USD)").run()
+        self.app.toggle(key="show_swing_lows").set_value(True).run()
+        self._assert_no_errors()
+        self.assertTrue(any("Daily low prices" in item.value for item in self.app.warning))
+
+    def test_failed_ticker_check_is_retried_and_not_called_invalid(self):
+        with patch(
+            "btc_macro.yahoo.ticker_has_recent_data", side_effect=RuntimeError("offline"),
+        ) as valid, patch("btc_macro.yahoo.fetch_asset_name", return_value="Microsoft"):
+            self.app.run()
+            self.app.text_input(key="user_input").set_value("MSFT").run()
+            self.assertIn("MSFT", self.app.error[0].value)
+            self.assertIn("again", self.app.error[0].value)
+            self.assertNotIn("MSFT", self.app.multiselect[0].value)
+            valid.side_effect = None
+            # An empty answer can also be temporary, so it must not be remembered either.
+            valid.return_value = False
+            self.app.text_input(key="user_input").set_value("MSFT").run()
+            self.assertIn("no recent prices for MSFT", self.app.error[0].value)
+            valid.return_value = True
+            self.app.text_input(key="user_input").set_value("MSFT").run()
+            self._assert_no_errors()
+            self.assertIn("MSFT", self.app.multiselect[0].value)
+            self.assertEqual(valid.call_count, 3)
+            # A confirmed ticker is still cached.
+            self.app.multiselect[0].set_value(["SPY"]).run()
+            self.app.text_input(key="user_input").set_value("MSFT").run()
+            self.assertIn("MSFT", self.app.multiselect[0].value)
+            self.assertEqual(valid.call_count, 3)
+
+    def test_failed_name_and_market_lookups_recover(self):
+        with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=True), patch(
+            "btc_macro.yahoo.fetch_asset_name", return_value="MSFT",
+        ) as names, patch("btc_macro.yahoo.fetch_asset_market", return_value=("", "")) as markets:
+            self.app.run()
+            self.app.text_input(key="user_input").set_value("MSFT").run()
+            self.app.run()
+            self._assert_no_errors()
+            names.assert_called_once()
+            markets.assert_called_once()
+            names.return_value, markets.return_value = "Microsoft", ("EQUITY", "NMS")
+            self.cache_age = 301
+            self.app.run()
+            self._assert_no_errors()
+            self.assertIn("Microsoft", self.app.multiselect[0].options)
+            self.assertEqual(markets.call_count, 2)
 
     def test_custom_ratio_add_reverse_and_reselect(self):
         def history(tickers, starting_date, *, ending_date, adjusted=True):
