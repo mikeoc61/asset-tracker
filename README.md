@@ -20,11 +20,7 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   Yahoo futures quotes. Moving averages use the ratio series itself.
 - Each selected ratio has its own **Invert** toggle below the picker. For example,
   invert GOLD/SILVER to chart SILVER/GOLD. Both chart modes, moving averages
-  and trendlines use the displayed direction. IGV signals keep their original definitions.
-- Automatically flag IGV relative strength through the latest completed U.S. session
-  on or before the selected end date. IGV/SOXX requires strictly rising closing-ratio
-  highs and lows across four consecutive five-session periods. IGV/QQQ requires a
-  positive ratio return in each of those periods. Both flags appear for every chart selection.
+  and trendlines use the displayed direction.
 - Compare prices or normalized percentage changes.
 - Switch **Return Basis** between total return (the default, adjusted for splits,
   dividends and other distributions) and price return (adjusted for splits only).
@@ -167,7 +163,6 @@ chart types.
   Use price return to compare levels with sources that quote unadjusted prices.
 - Previous and regular closes in the extended-hours tooltips also follow the setting.
   They differ only when a distribution took effect after that close.
-- IGV signals always use adjusted closes, so the setting never changes them.
 - Assets without distributions, such as crypto, futures and `^TNX`, are the same on both.
 
 ### Other notes

@@ -20,28 +20,6 @@ def selected_prices(raw: pd.DataFrame, assets: list[str]) -> pd.DataFrame:
     return result
 
 
-def igv_signals(raw: pd.DataFrame, sessions: pd.DatetimeIndex) -> dict[str, bool | None]:
-    """Evaluate four consecutive five-session periods ending at the latest close."""
-    flags = {"IGV/SOXX": None, "IGV/QQQ": None}
-    if len(sessions) < 21:
-        return flags
-    prices = raw.reindex(sessions[-21:])
-    ratios = selected_prices(prices.where(prices.gt(0) & prices.lt(float("inf"))), list(flags))
-
-    trend = ratios["IGV/SOXX"].iloc[-20:]
-    if trend.notna().all():
-        periods = trend.groupby([i // 5 for i in range(20)])
-        flags["IGV/SOXX"] = bool(
-            periods.max().diff().iloc[1:].gt(0).all()
-            and periods.min().diff().iloc[1:].gt(0).all()
-        )
-
-    endpoints = ratios["IGV/QQQ"].iloc[::5]
-    if endpoints.notna().all():
-        flags["IGV/QQQ"] = bool(endpoints.diff().iloc[1:].gt(0).all())
-    return flags
-
-
 def calculate_sma(
     prices: pd.DataFrame, today: date, *, weekly: bool = False,
 ) -> pd.DataFrame:

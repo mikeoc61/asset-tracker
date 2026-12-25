@@ -85,36 +85,14 @@ class CustomDateRangeAppTests(unittest.TestCase):
         dataset = next(dataset for dataset in proto.datasets if dataset.name == name)
         return spec, ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
 
-    def test_igv_flags_run_without_selecting_ratios(self):
-        from btc_macro.markets import recent_equity_closes
-
-        end = pd.Timestamp("2024-03-28").date()
-        days = recent_equity_closes(end).index[-21:]
-        prices = pd.DataFrame({"IGV": range(100, 121), "QQQ": 100., "SOXX": 100.}, index=days)
-
-        def history(tickers, starting_date, *, ending_date, adjusted=True):
-            if "IGV" in tickers:
-                return prices
-            return self._history(tickers, starting_date, ending_date=ending_date)
-
-        self.download.side_effect = history
-        self._choose_custom(end, end, ["SPY"])
+    def test_igv_ratios_only_download_when_selected(self):
+        self.assertFalse(any("IGV" in call.args[0] for call in self.download.call_args_list))
+        self._choose_custom(self.start, self.end, ["IGV/SOXX", "IGV/QQQ"])
         self._assert_no_errors()
-        self.assertEqual(len([m for m in self.app.success if "· Active" in m.value]), 2)
-        prices.loc[days[-1], "QQQ"] = 125.
-        prices.loc[days[-2], "SOXX"] = float("nan")
-        st.cache_data.clear()
-        self.app.run()
-        self._assert_no_errors()
-        captions = [m.value for m in self.app.caption]
-        self.assertTrue(any("IGV/QQQ · Inactive" in m for m in captions))
-        self.assertTrue(any("IGV/SOXX · Insufficient" in m for m in captions))
-
-        prices.loc[days[-2], "SOXX"] = 200.
-        st.cache_data.clear()
-        self.app.run()
-        self._assert_no_errors()
-        self.assertTrue(any("IGV/SOXX · Inactive" in m.value for m in self.app.caption))
+        self.assertEqual(self.download.call_args.args[0], ["IGV", "QQQ", "SOXX"])
+        _, frame = self._chart_data()
+        self.assertEqual(set(frame.Asset), {"IGV/SOXX", "IGV/QQQ"})
+        self.assertNotIn("Software relative strength", [h.value for h in self.app.subheader])
 
     def test_ratio_picker_uses_shared_sources_and_both_chart_modes(self):
         def history(tickers, starting_date, *, ending_date, adjusted=True):
@@ -688,11 +666,6 @@ class CustomDateRangeAppTests(unittest.TestCase):
                     distances.at["SPY", "200-day SMA"], (110 / average - 1) * 100,
                 )
                 self.assertAlmostEqual(distances.at["QQQ", "200-day SMA"], 0)
-
-        # The IGV definition does not follow the chart's basis.
-        signal_calls = [c for c in self.download.call_args_list if "IGV" in c.args[0]]
-        self.assertTrue(signal_calls)
-        self.assertTrue(all(c.kwargs["adjusted"] for c in signal_calls))
 
     def test_return_basis_applies_to_ratios(self):
         self.download.side_effect = self._basis_history

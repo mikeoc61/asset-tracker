@@ -72,13 +72,6 @@ def previous_equity_trading_day(trade_date: date) -> date:
 
 
 @lru_cache(maxsize=32)
-def recent_equity_closes(end: date) -> pd.Series:
-    """Scheduled NYSE closes, indexed by trade date, including early closes."""
-    schedule = calendars.get_calendar("NYSE").schedule(end - timedelta(days=45), end)
-    return schedule["market_close"]
-
-
-@lru_cache(maxsize=32)
 def pre_market_equity_sessions(eastern_date: date) -> tuple[tuple[datetime, datetime], ...]:
     """Return early sessions on NYSE trading days up to the scheduled open."""
     return tuple(
