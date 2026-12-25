@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 from pandas.testing import assert_frame_equal
+from requests import HTTPError
 from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
 from btc_macro.yahoo import (
@@ -150,7 +151,11 @@ class YahooAccessTests(unittest.TestCase):
         history.side_effect = YFPricesMissingError("BAD", "")
         self.assertFalse(ticker_has_recent_data("BAD", factory))
 
-        for error in (ConnectionError("offline"), YFRateLimitError()):
+        history.side_effect = HTTPError("HTTP Error 404", response=Mock(status_code=404))
+        self.assertFalse(ticker_has_recent_data("BAD", factory))
+
+        server_error = HTTPError("HTTP Error 502", response=Mock(status_code=502))
+        for error in (ConnectionError("offline"), YFRateLimitError(), server_error):
             history.side_effect = error
             with self.assertRaisesRegex(RuntimeError, "could not check SPY"):
                 ticker_has_recent_data("SPY", factory)

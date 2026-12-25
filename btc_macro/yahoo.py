@@ -30,6 +30,9 @@ def ticker_has_recent_data(symbol: str, ticker_factory: Optional[Callable] = Non
     except YFTickerMissingError:
         return False
     except Exception as exc:
+        # yfinance 0.2.61 raises Yahoo's 404 for an unknown symbol as an HTTP error.
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            return False
         raise RuntimeError(f"Yahoo Finance could not check {symbol}: {exc}") from exc
 
 
