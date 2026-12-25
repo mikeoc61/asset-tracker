@@ -354,6 +354,26 @@ class CustomDateRangeAppTests(unittest.TestCase):
         spy = frame.loc[frame.Asset == "SPY"]
         self.assertEqual(pd.to_datetime(spy["Date"]).min().date(), self.start)
 
+    def test_alignment_caption_excludes_quote_only_asset(self):
+        def history(tickers, *args, **kwargs):
+            return pd.DataFrame(
+                {"SPY": [100., 110., 120.], "QQQ": [None, 90., 100.], "IWM": float("nan")},
+                index=pd.to_datetime([self.start, self.end, self.today]),
+            ).reindex(columns=tickers)
+
+        self.download.side_effect = history
+        self.quotes.return_value = {"IWM": 80.}
+        self._choose_custom(self.start, self.today, ["SPY", "QQQ", "IWM"])
+        self.app.toggle(key="align_start").set_value(True).run()
+        self._assert_no_errors()
+        self.assertIn(f"Assets with history start at 0% on {self.end}", self._notices("caption")[0])
+        self.assertIn("IWM", self.app.warning[0].value)
+        self.assertIn("excluded from alignment", self.app.warning[0].value)
+        _, frame = self._chart_data()
+        starts = frame.dropna(subset=["Value"]).groupby("Asset")["Date"].min()
+        self.assertEqual(pd.to_datetime(starts).dt.date.to_dict(),
+                         {"SPY": self.end, "QQQ": self.end, "IWM": self.today})
+
     def test_total_download_failure_names_assets_and_is_not_cached(self):
         self.download.side_effect = RuntimeError("rate limited")
         self._choose_custom(self.start, self.end, ["SPY", "QQQ"])
@@ -1483,6 +1503,44 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self._open_link({"asset": [f"BAD{number}" for number in range(50)]})
             self.assertEqual(valid.call_count, 20)
         self._assert_default_view()
+
+    def test_link_continues_across_batches_without_losing_assets_or_retrying_failures(self):
+        names = ["BAD"] + [f"C{i}" for i in range(18)] + ["LEFT/RIGHT", "SPY"] + [
+            f"D{i}" for i in range(21)
+        ]
+        with patch("btc_macro.yahoo.ticker_has_recent_data", side_effect=lambda t: t != "BAD") as valid, patch(
+            "btc_macro.yahoo.fetch_asset_name", side_effect=lambda t: t,
+        ):
+            self._open_link({"asset": names, "range": "3m"})
+            self.assertEqual(valid.call_count, 20)
+            self.assertNotIn("LEFT/RIGHT", self.app.multiselect[0].value)
+            self.assertNotIn("LEFT/RIGHT", self.app.warning[0].value)
+            self.app.button(key="load_more_link_assets").click().run(timeout=15)
+            self._assert_no_errors()
+            self.assertEqual(valid.call_count, 40)
+            self.assertIn("LEFT/RIGHT", self.app.multiselect[0].value)
+            self.assertEqual(self.app.query_params["asset"], names)
+            self.app.button(key="load_more_link_assets").click().run(timeout=15)
+            self._assert_no_errors()
+            self.assertEqual(valid.call_count, 42)
+            self.assertEqual(self.app.multiselect[0].value, names[1:])
+            self.assertEqual(self.app.query_params["asset"], names)
+            self.assertFalse(any(b.key == "load_more_link_assets" for b in self.app.button))
+            self.assertIn("BAD", self.app.warning[0].value)
+
+    def test_link_pending_assets_are_separate_from_failures_and_cleared_on_edit(self):
+        names = [f"C{i}" for i in range(21)]
+        with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=True) as valid, patch(
+            "btc_macro.yahoo.fetch_asset_name", side_effect=lambda t: t,
+        ):
+            self._open_link({"asset": names})
+            self.assertEqual(list(self.app.warning), [])
+            self.assertTrue(any("Assets still to check from this link: 1" in i.value for i in self.app.info))
+            self.app.multiselect[0].set_value(["SPY"]).run()
+            self._assert_no_errors()
+            self.assertEqual(valid.call_count, 20)
+            self.assertEqual(self.app.query_params["asset"], ["SPY"])
+            self.assertFalse(any(b.key == "load_more_link_assets" for b in self.app.button))
 
     def test_widgets_win_over_an_outdated_address(self):
         self.app.selectbox[0].select("YTD").run()

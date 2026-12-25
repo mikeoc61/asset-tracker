@@ -97,7 +97,7 @@ if isinstance(alpaca_settings, Mapping):
 # --- User Selected Options. Must be valid Ticker Symbol ---
 tickers = list(ASSET_NAMES) + list(RATIOS)
 default_tickers = ["SPY", "IWM", "EFA", "QQQ"]
-MAX_LINK_LOOKUPS = 20  # Each unknown symbol in a shared link needs its own Yahoo request.
+MAX_LINK_LOOKUPS = 20  # Bound Yahoo requests per batch, including failed checks.
 
 # --- Session_State initialization to establish stable defaults ---
 def init_state():
@@ -182,34 +182,37 @@ def restore_assets(names: tuple[str, ...]) -> list[str]:
     """Select the link's assets and return the ones that could not be used."""
     known = {leg for name in [*ASSET_NAMES, *RATIOS] for leg in asset_sources(name)}
     known.update(leg for name in st.session_state.ticker_list for leg in asset_sources(name))
-    checked: dict[str, bool] = {}
-
-    def usable(symbol: str) -> bool:
-        if symbol in known:
-            return True
-        if symbol not in checked:
-            if len(checked) >= MAX_LINK_LOOKUPS:
-                return False
-            try:
-                confirm_ticker(symbol)
-                checked[symbol] = True
-            except (Unconfirmed, RuntimeError):
-                # Neither result is cached, so a reload checks again.
-                checked[symbol] = False
-        return checked[symbol]
-
+    # Preserve successes and failures across batches, including half-checked ratios.
+    checked = st.session_state.get("link_checks", {})
+    limit = len(checked) + MAX_LINK_LOOKUPS
     selected, rejected = {}, []
+    pending = 0
     for name in names:
         inverted = False
         if "/" in name:
             name, inverted = match_ratio(name, [*st.session_state.ticker_list, *selected])
         if name in selected:
             continue
-        if all(usable(symbol) for symbol in asset_sources(name)):
-            selected[name] = inverted
+        for symbol in asset_sources(name):
+            if symbol in known:
+                continue
+            if symbol not in checked:
+                if len(checked) >= limit:
+                    pending += 1
+                    break
+                try:
+                    confirm_ticker(symbol)
+                    checked[symbol] = True
+                except (Unconfirmed, RuntimeError):
+                    checked[symbol] = False
+            if not checked[symbol]:
+                rejected.append(name)
+                break
         else:
-            rejected.append(name)
+            selected[name] = inverted
 
+    st.session_state.link_checks = checked if pending else {}
+    st.session_state.link_pending = pending
     for name, inverted in selected.items():
         if "/" in name:
             st.session_state[f"invert_{name}"] = inverted
@@ -239,6 +242,12 @@ def restore_view(params: dict[str, list[str]]):
     if rejected:
         notes.append(f"Could not load from this link: {', '.join(rejected)}. Reload the page to try again.")
     st.session_state.link_notice = " ".join(notes)
+
+
+def load_more_link_assets():
+    # Rebuild in link order. This is still the original view, not a user edit.
+    st.session_state.pop("link_view", None)
+    restore_view(st.session_state.link_params)
 
 
 def url_params() -> dict[str, list[str]]:
@@ -533,6 +542,8 @@ def sync_url():
     previous = st.session_state.setdefault("link_view", view_params)
     if view_params != previous:
         st.session_state.link_notice = ""
+        st.session_state.link_pending = 0
+        st.session_state.link_checks = {}
     if view_params != previous or url_params() != st.session_state.link_params:
         others = {name: st.query_params.get_all(name) for name in st.query_params if name not in PARAM_NAMES}
         st.query_params.from_dict(others | view_params)
@@ -544,6 +555,12 @@ sync_url()
 st.sidebar.caption("To share or bookmark this chart, copy the page address.")
 if st.session_state.link_notice:
     st.warning(st.session_state.link_notice)
+if st.session_state.get("link_pending"):
+    st.info(
+        f"Assets still to check from this link: {st.session_state.link_pending}. "
+        f"Check up to {MAX_LINK_LOOKUPS} more symbols at a time before editing the chart."
+    )
+    st.button("Load more linked assets", key="load_more_link_assets", on_click=load_more_link_assets)
 
 
 sources = dict.fromkeys(leg for name in chart_assets for leg in asset_sources(name))
@@ -942,6 +959,8 @@ def render_comparison():
                     " Yahoo Finance returned nothing. This can be a temporary failure,"
                     " or the asset may not have traded then."
                 )
+            if is_norm and align_enabled and lacks_history:
+                message += " Assets without history are excluded from alignment. A lone quote uses its own baseline."
             notices.warning(message)
             if retry:
                 notices.button(
@@ -959,8 +978,9 @@ def render_comparison():
         if is_norm:
             # Written outside the status block, which is cleared once the chart is ready.
             if aligned_start is not None:
+                group = "Assets with history" if missing else "All assets"
                 notice_ph.caption(
-                    f"All assets start at 0% on {aligned_start:%Y-%m-%d}, the first date with a price "
+                    f"{group} start at 0% on {aligned_start:%Y-%m-%d}, the first date with a price "
                     f"for each of them. First prices in the range: {start_date_groups(starts)}."
                 )
             elif starts_differ:

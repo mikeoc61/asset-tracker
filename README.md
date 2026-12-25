@@ -51,6 +51,9 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   (including custom tickers and inverted ratios), time range, chart type,
   return basis, start-date alignment, overlays and pivot sensitivity. Preset ranges stay relative to the day the link is opened.
   Custom dates stay fixed. Invalid settings fall back to their defaults with a notice.
+  Shared links check up to 20 unfamiliar symbols at a time. Use **Load more linked assets**
+  before editing the chart to continue checking the remaining symbols. Editing the chart
+  updates the address to reflect the current selection.
 - Choose preset ranges from one week through five years, or custom start/end dates.
 - Display mixed equity and cryptocurrency calendars on one chart.
 - Show open market sessions and their scheduled closing times in local time.
@@ -222,6 +225,8 @@ chart types.
   Prices carried across weekends and holidays count, but ratios need a paired quote
   on that date. Extended-hours markers use the same aligned baseline. If no date has
   a price for every asset, the chart keeps the default baselines and says so.
+  If history is missing, a lone current quote keeps its own baseline and does
+  not change the start date for assets with history. The chart flags these exceptions.
   The toggle is off by default and disabled in **Price (USD)** mode.
 - Crypto trades continuously, while other assets follow their market calendars.
 - Requested ranges preserve weekend and holiday starts; unless aligned, each asset
