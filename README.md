@@ -10,6 +10,12 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
 
 ## Features
 
+- Opening the dashboard without chart parameters restores the last chart you
+  edited in this browser, including ratios, dates, and overlays. Shared links
+  take precedence. Editing a linked chart makes it your new saved view.
+  Clearing site data removes the saved view. If browser storage is blocked,
+  use a bookmarked chart link to restore your settings.
+
 - Download closing-price history from Yahoo Finance.
 - Select SOXX or any of fifteen ratios directly in the asset picker (BTC/GOLD,
   BTC/QQQ, ETH/BTC, COPPER/GOLD, BTC/SPY, IWM/SPY, GOLD/SPY, QQQ/SPY,

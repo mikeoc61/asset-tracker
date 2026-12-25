@@ -45,6 +45,7 @@ from btc_macro.markets import (
     scheduled_status,
     session_status,
 )
+from btc_macro.browser_view import read_view, save_view
 from btc_macro.share import (
     BASIS_CODES, MIN_DATE, OVERLAY_CODES, PARAM_NAMES, VIEW_CODES, ChartView,
     params_to_view, view_to_params,
@@ -254,8 +255,13 @@ def url_params() -> dict[str, list[str]]:
 
 # Restore once per session. Later reruns can carry an outdated URL, so the widgets win.
 if "link_params" not in st.session_state:
-    st.session_state.link_params = url_params()
-    restore_view(st.session_state.link_params)
+    initial_params = url_params()
+    if not initial_params and (saved := read_view()):
+        initial_params = saved
+        others = {name: st.query_params.get_all(name) for name in st.query_params}
+        st.query_params.from_dict(others | saved)
+    st.session_state.link_params = initial_params
+    restore_view(initial_params)
 
 # Also resolve custom symbols added earlier in this browser session.
 for symbol in st.session_state.ticker_list:
@@ -539,6 +545,7 @@ def sync_url():
     # Streamlit does not rerun on Back, so also correct an address that no longer matches.
     previous = st.session_state.setdefault("link_view", view_params)
     if view_params != previous:
+        save_view(view_params)
         st.session_state.link_notice = ""
         st.session_state.link_pending = 0
         st.session_state.link_checks = {}

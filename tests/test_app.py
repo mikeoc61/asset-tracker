@@ -47,6 +47,9 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.addCleanup(quotes_patch.stop)
         self.addCleanup(daily_patch.stop)
         self.addCleanup(market_patch.stop)
+        # AppTest has no browser to execute the storage component.
+        self.storage = self.enterContext(patch("btc_macro.browser_view._storage"))
+        self.storage.return_value.saved = {}
         self.app = AppTest.from_file(str(APP_PATH)).run(timeout=15)
         self._assert_no_errors()
 
@@ -1350,6 +1353,20 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(self.app.radio[0].value, "Normalized % Change")
         self.assertEqual(self.app.radio(key="return_basis").value, "Total return")
         self.assertFalse(any(toggle.value for toggle in self.app.toggle))
+
+    def test_browser_restores_last_edit_unless_link_specifies_view(self):
+        self.app.multiselect[0].set_value(["IGV/QQQ", "SPY"]).run()
+        self.app.selectbox[0].select("3 Months").run()
+        saved = self.storage.call_args.kwargs["data"]["params"]
+        self.storage.return_value.saved = saved
+        self.storage.reset_mock()
+        self._open_link({"asset": ["SOXX"]})
+        self.assertEqual(self.app.multiselect[0].value, ["SOXX"])
+        self.storage.assert_not_called()
+        self._open_link({"utm_source": "mail"})
+        self.assertEqual(self.app.multiselect[0].value, ["IGV/QQQ", "SPY"])
+        self.assertEqual(self.app.selectbox[0].value, "3 Months")
+        self.assertEqual(self.app.query_params["utm_source"], ["mail"])
 
     def test_link_restores_the_same_view_in_a_new_session(self):
         with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=True), patch(
