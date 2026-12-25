@@ -94,9 +94,16 @@ default_tickers = ["SPY", "IWM", "EFA", "QQQ"]
 def init_state():
     st.session_state.setdefault("applied_params", None)   # dict of last-applied settings
     st.session_state.setdefault("ticker_list", tickers.copy())
+    st.session_state.setdefault("selected_assets", default_tickers.copy())
+    # Replace the retired ratio in open sessions, including active selections.
+    for key in ("ticker_list", "selected_assets"):
+        if "SILVER/GOLD" in st.session_state[key]:
+            st.session_state[key] = list(dict.fromkeys(
+                "GOLD/SILVER" if symbol == "SILVER/GOLD" else symbol
+                for symbol in st.session_state[key]
+            ))
     # Include newly added built-ins in existing sessions, retaining custom symbols.
     st.session_state.ticker_list = list(dict.fromkeys(tickers + st.session_state.ticker_list))
-    st.session_state.setdefault("selected_assets", default_tickers.copy())
     st.session_state.setdefault("user_input", "")
     st.session_state.setdefault("custom_asset_names", {})
     st.session_state.setdefault("add_ticker_error", "")

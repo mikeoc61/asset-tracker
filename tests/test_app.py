@@ -123,6 +123,24 @@ class CustomDateRangeAppTests(unittest.TestCase):
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [.5, .75])
 
+    def test_gold_silver_replaces_inverse_ratio_in_picker(self):
+        def history(tickers, starting_date, *, ending_date):
+            return pd.DataFrame(
+                {"GC=F": [4000., 4200.], "SI=F": [40., 35.]},
+                index=pd.to_datetime([self.start, self.end]),
+            )
+
+        self.download.side_effect = history
+        self.app.session_state["ticker_list"] = ["SILVER/GOLD"]
+        self._choose_custom(self.start, self.end, ["GOLD/SILVER"])
+        self._assert_no_errors()
+        self.assertNotIn("SILVER/GOLD", self.app.multiselect[0].options)
+        self.assertEqual(self.app.multiselect[0].options.count("GOLD/SILVER"), 1)
+        self.assertAlmostEqual(self._chart_data()[1]["Value"].iloc[-1], 20.)
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self._assert_no_errors()
+        self.assertEqual(self._chart_data()[1]["Value"].tolist(), [100., 120.])
+
     def test_fidelity_growth_balanced_ratio(self):
         def history(tickers, starting_date, *, ending_date):
             return pd.DataFrame(
