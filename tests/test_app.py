@@ -123,6 +123,23 @@ class CustomDateRangeAppTests(unittest.TestCase):
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [.5, .75])
 
+    def test_fidelity_growth_balanced_ratio(self):
+        def history(tickers, starting_date, *, ending_date):
+            return pd.DataFrame(
+                {"FDGRX": [40., 75.], "FBAKX": [20., 30.]},
+                index=pd.to_datetime([self.start, self.end]),
+            )
+
+        self.download.side_effect = history
+        self.assertIn("FDGRX/FBAKX", self.app.multiselect[0].options)
+        self._choose_custom(self.start, self.end, ["FDGRX/FBAKX"])
+        self._assert_no_errors()
+        self.assertEqual(self.download.call_args.args[0], ["FBAKX", "FDGRX"])
+        self.assertEqual(self._chart_data()[1]["Value"].tolist(), [0., 25.])
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self._assert_no_errors()
+        self.assertEqual(self._chart_data()[1]["Value"].tolist(), [2., 2.5])
+
     def test_ratio_trendlines_use_paired_closes_only(self):
         dates = pd.bdate_range("2024-01-01", "2024-04-01")
 

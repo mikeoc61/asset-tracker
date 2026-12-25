@@ -11,9 +11,10 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
 ## Features
 
 - Download closing-price history from Yahoo Finance.
-- Select SOXX or any of fourteen ratios directly in the asset picker (BTC/GOLD,
+- Select SOXX or any of fifteen ratios directly in the asset picker (BTC/GOLD,
   BTC/QQQ, ETH/BTC, COPPER/GOLD, BTC/SPY, IWM/SPY, GOLD/SPY, QQQ/SPY,
-  BTC/DXY, SOXX/QQQ, IGV/SOXX, IGV/QQQ, EFA/SPY, SILVER/GOLD). Closing Price displays the raw quotient. Normalized
+  BTC/DXY, SOXX/QQQ, IGV/SOXX, IGV/QQQ, EFA/SPY, SILVER/GOLD,
+  and FDGRX/FBAKX for Fidelity Growth/Balanced). Closing Price displays the raw quotient. Normalized
   mode measures its change from the first paired observation. Ratios use
   matching dates, which can have different market closing times. Metals use
   Yahoo futures quotes. Moving averages use the ratio series itself.
