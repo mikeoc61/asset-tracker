@@ -43,11 +43,17 @@ def download_close_prices(
     *,
     ending_date: Optional[str] = None,
     field: str = "Close",
+    adjusted: bool = True,
 ) -> pd.DataFrame:
-    """Download a Yahoo price field with an optional inclusive end date."""
+    """Download a Yahoo price field with an optional inclusive end date.
+
+    Adjusted prices account for splits and distributions such as dividends.
+    Unadjusted prices still account for splits.
+    """
     download = downloader or yf.download
     try:
-        download_options = {"start": starting_date}
+        # Set explicitly because yfinance has changed its default before.
+        download_options = {"start": starting_date, "auto_adjust": adjusted}
         if ending_date is not None:
             # Yahoo's end parameter is exclusive; dashboard dates are inclusive.
             download_options["end"] = (
@@ -115,11 +121,13 @@ def fetch_current_prices(
         return {}
 
 
-def fetch_current_daily_prices(tickers: list[str], as_of: date) -> dict[str, float]:
-    """Get same-day daily prices for tickers without intraday bars."""
+def fetch_current_daily_prices(
+    tickers: list[str], as_of: date, *, adjusted: bool = True,
+) -> dict[str, float]:
+    """Get daily prices for a single date."""
     day = as_of.isoformat()
     try:
-        daily = download_close_prices(tickers, day, ending_date=day)
+        daily = download_close_prices(tickers, day, ending_date=day, adjusted=adjusted)
         return daily.loc[pd.Timestamp(as_of)].dropna().to_dict()
     except (KeyError, RuntimeError):
         return {}

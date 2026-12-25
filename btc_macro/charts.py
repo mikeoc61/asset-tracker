@@ -6,15 +6,18 @@ import pandas as pd
 from btc_macro.transforms import to_chart_frame
 
 
-def _pre_open_tooltip(session: str, *, normalized: bool = False) -> alt.ExprRef:
+def _pre_open_tooltip(
+    session: str, *, normalized: bool = False, adjusted: bool = True,
+) -> alt.ExprRef:
     age = "max(0, floor((now() - datum.PreOpenEpoch) / 60000))"
     title = session.capitalize()
     chart_value = f"'{title} % Change': format(datum.PreOpenValue, '+.2f'), " if normalized else ""
     if session == "pre-market":
+        close_title = "Previous adjusted close (USD)" if adjusted else "Previous close (USD)"
         chart_value = (
             "'Pre-market vs previous close': isValid(datum.PreMarketReturn) "
             "? format(datum.PreMarketReturn, '+.2%') : 'Unavailable', "
-            "'Previous close (USD)': isValid(datum.PreviousClose) "
+            f"'{close_title}': isValid(datum.PreviousClose) "
             "? format(datum.PreviousClose, '$,.2f') : 'Unavailable', "
         )
     basic = (
@@ -77,6 +80,8 @@ def build_comparison_chart(
     after_hours_points: pd.DataFrame | None = None,
     pre_open_session: str | None = None,
     pivot_points: pd.DataFrame | None = None,
+    *,
+    adjusted: bool = True,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
@@ -97,12 +102,23 @@ def build_comparison_chart(
             pad = (high - low) * 0.15 if high != low else max(abs(high) * 0.15, 1.0)
             y_domain = [low - pad, high + pad]
 
-    value_title = "% Change" if is_normalized else "Price (USD)"
-    if not is_normalized and "^TNX" in prices.columns:
-        value_title = "Yield (%)" if len(prices.columns) == 1 else "Price (USD) / Yield (%)"
     ratios = {name for name in prices.columns if "/" in name}
-    if ratios and not is_normalized:
-        value_title = "Ratio" if len(ratios) == len(prices.columns) else "Price / ratio / yield" if "^TNX" in prices else "Price (USD) / ratio"
+    has_yield = "^TNX" in prices.columns
+    only_yield = has_yield and len(prices.columns) == 1
+    close_title = "Adjusted close" if adjusted else "Closing price"
+    if is_normalized:
+        # A change in yield is not an investment return on either basis.
+        value_title = "% Change" if only_yield else f"% Change ({'total' if adjusted else 'price'} return)"
+    elif only_yield:
+        value_title = "Yield (%)"
+    elif len(ratios) == len(prices.columns):
+        value_title = f"Ratio of {'adjusted closes' if adjusted else 'closing prices'}"
+    elif ratios:
+        value_title = f"{close_title} / ratio / yield" if has_yield else f"{close_title} (USD) / ratio"
+    else:
+        value_title = f"{close_title} (USD) / Yield (%)" if has_yield else f"{close_title} (USD)"
+    # Single-ticker overlays use daily highs and lows rather than closes.
+    level_title = value_title if ratios or only_yield else "Adjusted price (USD)" if adjusted else "Price (USD)"
     raw_format = ",.6~g" if ratios else ",.2f"
     y_axis = alt.Y(
         "Value:Q",
@@ -212,7 +228,7 @@ def build_comparison_chart(
                         alt.Tooltip("Asset:N", title="Ticker"),
                         alt.Tooltip(
                             "Value:Q", format=raw_format,
-                            title=label if ratios or "^TNX" in prices.columns else f"{label} (USD)",
+                            title=label if ratios or has_yield else f"{label} ({'adjusted, ' if adjusted else ''}USD)",
                         ),
                     ],
                 )
@@ -227,7 +243,7 @@ def build_comparison_chart(
         )
         tooltip = [
             alt.Tooltip("Kind:N", title="Local pivot"),
-            alt.Tooltip("Value:Q", title=value_title, format=raw_format),
+            alt.Tooltip("Value:Q", title=level_title, format=raw_format),
             alt.Tooltip("Date:T", title="Pivot date", format="%b %d, %Y"),
             alt.Tooltip("Confirmed:T", title="Confirmed", format="%b %d, %Y"),
         ]
@@ -256,7 +272,7 @@ def build_comparison_chart(
             x=alt.X("Start:T", title="Date"),
             y=y_axis,
             tooltip=[
-                alt.Tooltip("Value:Q", title=f"Weekly swing low · {value_title}", format=",.2f"),
+                alt.Tooltip("Value:Q", title=f"Weekly swing low · {level_title}", format=",.2f"),
                 alt.Tooltip("Week:T", title="Week ending", format="%b %d, %Y"),
                 alt.Tooltip("Confirmed:T", title="Confirmed", format="%b %d, %Y"),
             ],
@@ -281,7 +297,7 @@ def build_comparison_chart(
             y=y_axis,
             tooltip=[
                 alt.Tooltip("Ratio:Q", title="Retracement", format=".1%"),
-                alt.Tooltip("Value:Q", title=value_title, format=",.2f"),
+                alt.Tooltip("Value:Q", title=level_title, format=",.2f"),
                 alt.Tooltip("Low:Q", title="Swing low", format=",.2f"),
                 alt.Tooltip("LowWeek:T", title="Low week ending", format="%b %d, %Y"),
                 alt.Tooltip("High:Q", title="Swing high", format=",.2f"),
@@ -304,7 +320,7 @@ def build_comparison_chart(
             .mark_point(
                 shape="triangle-up" if pre_open_session == "pre-market" else "circle",
                 filled=True, size=85 if pre_open_session == "pre-market" else 65,
-                tooltip=_pre_open_tooltip(pre_open_session, normalized=is_normalized),
+                tooltip=_pre_open_tooltip(pre_open_session, normalized=is_normalized, adjusted=adjusted),
             )
             .encode(x=alt.X("Date:T", title="Date", scale=x_scale), y=y_axis, color=color)
         )
@@ -353,7 +369,9 @@ def build_comparison_chart(
                     ],
                 )
             else:
-                endpoint_text.mark.tooltip = _pre_open_tooltip(pre_open_session, normalized=True)
+                endpoint_text.mark.tooltip = _pre_open_tooltip(
+                    pre_open_session, normalized=True, adjusted=adjusted,
+                )
             layers.extend([connectors, endpoint_text])
 
     if has_after_hours:
@@ -367,7 +385,10 @@ def build_comparison_chart(
                 tooltip=[
                     alt.Tooltip("Asset:N", title="Ticker"),
                     alt.Tooltip("AfterHoursPrice:Q", title="After-hours price", format="$,.2f"),
-                    alt.Tooltip("RegularClose:Q", title="Regular close", format="$,.2f"),
+                    alt.Tooltip(
+                        "RegularClose:Q", format="$,.2f",
+                        title="Adjusted regular close" if adjusted else "Regular close",
+                    ),
                     alt.Tooltip("AfterHoursChange:Q", title="Move since close (USD)", format="+$,.2f"),
                     alt.Tooltip("AfterHoursReturn:Q", title="Move since close (%)", format="+.2%"),
                     alt.Tooltip("AfterHoursTime:N", title="Bar time (15 min delayed)"),
