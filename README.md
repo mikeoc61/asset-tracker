@@ -132,13 +132,16 @@ clearing the application cache alone does not necessarily restart the process.
   distinguish the weekly SMA from the dashed daily SMA.
 - **Show local top and bottom trendlines** is available for one ticker or ratio in Closing
   Price mode over at least three months, including custom and YTD ranges.
-  A daily high must exceed the highs of the five completed sessions on either
-  side. A low must fall below all ten neighboring lows. For ratios, both tests
+  **Pivot sensitivity** sets the number of completed sessions on each side
+  (1–30). Defaults are 3 for 3 months, 5 for 6 months, 7 for 1 year, 15 for
+  3 years and 20 for 5 years. Custom and YTD ranges use the closest preset
+  by duration. A high must exceed all neighboring highs in that window.
+  A low must fall below all neighboring lows. For ratios, both tests
   use daily closing ratios from dates when both assets have a close. Red lines connect
   consecutive highs and green lines connect consecutive lows. Only the latest
   line of each color has a dashed extension. It follows the same slope for one
-  calendar month from the last pivot. Hover for the confirmation date, five
-  sessions after the pivot.
+  calendar month from the last pivot. Hover for the confirmation date, which
+  falls one sensitivity window after the pivot.
 - **Show weekly swing lows** is available for one ticker in Closing Price mode.
   It uses the lowest daily low in each completed Monday–Sunday week. A swing low
   must be strictly below the lows of the two preceding and two following weeks.

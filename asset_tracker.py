@@ -29,7 +29,7 @@ import tzlocal
 from btc_macro.alpaca import SIP_DELAY, latest_session_bars
 from btc_macro.assets import ASSET_NAMES, RATIOS, asset_label
 from btc_macro.charts import build_comparison_chart
-from btc_macro.dates import RANGE_OPTIONS, range_start, resolve_date_range
+from btc_macro.dates import RANGE_OPTIONS, default_pivot_window, range_start, resolve_date_range
 from btc_macro.markets import (
     BUILTIN_MARKETS,
     EASTERN,
@@ -310,9 +310,17 @@ pivots_enabled = st.sidebar.toggle(
     "Show local top and bottom trendlines", key="show_local_pivots",
     disabled=not pivots_available,
     help="Select one ticker or ratio in Closing Price mode and a range of at least three months. "
-    "Compare daily highs and lows (daily closes for ratios) with five completed sessions on each side. "
+    "Compare daily highs and lows (daily closes for ratios) with the surrounding completed sessions. "
     "Only the latest high and low trendlines extend one month beyond their last pivot.",
 ) and pivots_available
+if pivots_available:
+    default_window = default_pivot_window((end_date - start_date).days)
+    pivot_window = st.sidebar.slider(
+        "Pivot sensitivity (sessions per side)", min_value=1, max_value=30, value=default_window,
+        key=f"pivot_window_{selected_range}_{start_date}_{end_date}", disabled=not pivots_enabled,
+        help=f"Default for this range is {default_window}. Smaller values catch shorter swings. "
+        "Larger values filter out more swings and take longer to confirm.",
+    )
 
 if custom_submitted:
     # Separate from widget keys, which Streamlit removes while Custom is hidden.
@@ -745,7 +753,7 @@ def render_comparison():
 
         if pivot_inputs is not None:
             pivots = local_pivots(
-                *pivot_inputs, local_today, chart_data.index.min(), chart_data.index.max(),
+                *pivot_inputs, local_today, chart_data.index.min(), chart_data.index.max(), window=pivot_window,
             )
             if pivots.empty:
                 st.caption("No confirmed local tops or bottoms in this range.")
@@ -779,7 +787,7 @@ def render_comparison():
     if "pivot_points" in overlays:
         st.caption("Red lines connect local highs and green lines connect local lows. "
                    "Only the latest line of each color extends one month past its last pivot, shown dashed. "
-                   "Pivots are confirmed five sessions later.")
+                   f"Confirmation requires {pivot_window} completed session{'s' if pivot_window != 1 else ''} after the pivot.")
 
     if "swing_lows" in overlays:
         st.caption("Purple lines mark confirmed weekly swing lows from their confirmation dates.")

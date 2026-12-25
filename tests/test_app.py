@@ -168,8 +168,15 @@ class CustomDateRangeAppTests(unittest.TestCase):
         dataset = next(item for item in proto.datasets if item.name == name)
         points = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
         self.assertEqual(points["Value"].tolist(), [.6, .4, .7, .25])
-        self.assertEqual(points["Confirmed"].iloc[0], dates[16])
+        self.assertEqual(points["Confirmed"].iloc[0], dates[14])
         self.assertEqual(points["Projected"].count(), 2)
+        self.assertEqual(self.app.slider[0].value, 3)
+        self.app.slider[0].set_value(30).run()
+        self._assert_no_errors()
+        self.assertEqual(len(self._chart_data()[0]["layer"]), 2)
+        self.assertEqual(self.download.call_count, calls)
+        self.app.selectbox[0].select("6 Months").run()
+        self.assertEqual(self.app.slider[0].value, 5)
 
     def test_historical_range_is_inclusive_in_both_modes_and_skips_current_quotes(self):
         self.quotes.reset_mock()

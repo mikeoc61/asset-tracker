@@ -62,19 +62,20 @@ def calculate_sma(
 
 def local_pivots(
     lows: pd.Series, highs: pd.Series, today: date, start: pd.Timestamp, through: pd.Timestamp,
+    *, window: int = 5,
 ) -> pd.DataFrame:
     """Connect consecutive pivots and project only the latest pair of each kind."""
     frames = []
     for kind, series, extreme in (("Top", highs, "max"), ("Bottom", lows, "min")):
         values = series.dropna().sort_index()
         values = values.loc[(values.index < pd.Timestamp(today)) & (values.index <= through)]
-        previous = values.shift().rolling(5).agg(extreme)
-        following = values.rolling(5).agg(extreme).shift(-5)
+        previous = values.shift().rolling(window).agg(extreme)
+        following = values.rolling(window).agg(extreme).shift(-window)
         compare = values.gt if kind == "Top" else values.lt
         mask = (values.index >= start) & compare(previous) & compare(following)
         pivots = values.loc[mask].rename("Value").to_frame()
         pivots["Kind"] = kind
-        pivots["Confirmed"] = values.index.to_series().shift(-5).loc[mask]
+        pivots["Confirmed"] = values.index.to_series().shift(-window).loc[mask]
         dates = pivots.index.to_series()
         pivots["Previous"] = dates.shift()
         pivots["PreviousValue"] = pivots["Value"].shift()

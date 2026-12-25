@@ -17,6 +17,13 @@ RANGE_OPTIONS: dict[str, Optional[int]] = {
 }
 
 
+def default_pivot_window(days: int) -> int:
+    """Use the nearest preset duration for custom and year-to-date ranges."""
+    windows = {"3 Months": 3, "6 Months": 5, "1 Year": 7, "3 Years": 15, "5 Years": 20}
+    nearest = min(windows, key=lambda label: abs(RANGE_OPTIONS[label] - days))
+    return windows[nearest]
+
+
 def range_start(selected_range: str, today: date) -> date:
     """Keep calendar starts intact; each asset supplies its own trading dates."""
     days = RANGE_OPTIONS[selected_range]

@@ -2,10 +2,17 @@ import unittest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from btc_macro.dates import range_start, resolve_date_range
+from btc_macro.dates import default_pivot_window, range_start, resolve_date_range
 
 
 class DateRangeTests(unittest.TestCase):
+    def test_pivot_defaults_follow_the_nearest_range(self):
+        today = date(2026, 9, 1)
+        for label, expected in [("3 Months", 3), ("6 Months", 5), ("1 Year", 7),
+                                ("3 Years", 15), ("5 Years", 20), ("YTD", 5)]:
+            with self.subTest(label=label):
+                self.assertEqual(default_pivot_window((today - range_start(label, today)).days), expected)
+
     def test_mtd_runs_from_first_of_current_month_through_today(self):
         for today in (date(2026, 1, 1), date(2026, 10, 18), date(2024, 2, 29)):
             with self.subTest(today=today):
