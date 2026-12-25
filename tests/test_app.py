@@ -358,8 +358,8 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.download.side_effect = history
         st.cache_data.clear()
         self._choose_custom(self.today - timedelta(days=7), self.today, ["SPY", "BTC-USD"])
-        self.assertTrue(self.app.toggle[0].disabled)
-        self.assertFalse(self.app.toggle[0].value)
+        self.assertTrue(self.app.toggle(key="show_sma").disabled)
+        self.assertFalse(self.app.toggle(key="show_sma").value)
         self.app.radio[0].set_value("Price (USD)").run()
         spec, original = self._chart_data()
         self.assertEqual(len(spec["layer"]), 2)
@@ -368,7 +368,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
             self.assertAlmostEqual(distances.at["BTC-USD", column], 899.0)
             self.assertEqual(distances.at["SPY", column], 0.0)
         calls = self.download.call_count
-        self.app.toggle[0].set_value(True).run()
+        self.app.toggle(key="show_sma").set_value(True).run()
         self._assert_no_errors()
         self.assertEqual(self.download.call_count, calls)
         self.assertEqual(
@@ -389,12 +389,12 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.app.radio[0].set_value("Normalized % Change").run()
         self._assert_no_errors()
         self.assertEqual(list(self.app.dataframe), [])
-        self.assertTrue(self.app.toggle[0].disabled)
+        self.assertTrue(self.app.toggle(key="show_sma").disabled)
         spec, _ = self._chart_data()
         self.assertFalse(any(layer["mark"].get("strokeDash") == [6, 4] for layer in spec["layer"]))
         self.app.radio[0].set_value("Price (USD)").run()
-        self.assertTrue(self.app.toggle[0].value)
-        self.app.toggle[0].set_value(False).run()
+        self.assertTrue(self.app.toggle(key="show_sma").value)
+        self.app.toggle(key="show_sma").set_value(False).run()
         self._assert_no_errors()
         spec, _ = self._chart_data()
         self.assertEqual(len(spec["layer"]), 2)
@@ -409,7 +409,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         start = self.today - timedelta(days=7)
         self._choose_custom(start, self.today, ["BTC-USD"])
         weekly = self.app.toggle(key="show_weekly_sma")
-        self.assertEqual(self.app.toggle[1].label, "Show 200-week SMA")
+        self.assertEqual(self.app.toggle(key="show_weekly_sma").label, "Show 200-week SMA")
         self.assertTrue(weekly.disabled)
         self.app.radio[0].set_value("Price (USD)").run()
         self.app.toggle(key="show_weekly_sma").set_value(True).run()
@@ -1063,6 +1063,101 @@ class CustomDateRangeAppTests(unittest.TestCase):
                 point = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas().iloc[0]
                 self.assertAlmostEqual(point["Value"], expected)
                 self.assertEqual(pd.Timestamp(point["Date"]).date(), local_date)
+
+            # Aligning to a later listing rebases the markers with the line.
+            first, listed = local_date - timedelta(days=7), local_date - timedelta(days=3)
+            self.download.side_effect = lambda tickers, *args, **kwargs: pd.DataFrame(
+                {"SPY": [90., 100.], "NEW": [float("nan"), 50.]},
+                index=pd.to_datetime([first, listed]),
+            ).reindex(columns=tickers)
+            self.quotes.return_value = {"SPY": 121.50, "NEW": 55.}
+            st.cache_data.clear()
+            self.app.session_state["ticker_list"] = ["SPY", "NEW"]
+            self.app.multiselect[0].set_value(["SPY", "NEW"])
+            self.app.toggle(key="align_start").set_value(True).run()
+            self._assert_no_errors()
+            spec, _ = self._chart_data()
+            proto = self.app.get("arrow_vega_lite_chart")[0].proto
+            for shape, expected in (("diamond", 18.0), ("circle", 15.0)):
+                layer = next(layer for layer in spec["layer"] if layer["mark"].get("shape") == shape)
+                dataset = next(data for data in proto.datasets if data.name == layer["data"]["name"])
+                points = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
+                self.assertAlmostEqual(points.set_index("Asset").at["SPY", "Value"], expected)
+
+    def _staggered_history(self, new_start, *, old_end=None):
+        """Give SPY the full range and NEW prices from a later date."""
+        def history(tickers, starting_date, *, ending_date, adjusted=True):
+            dates = pd.date_range(self.start, self.end)
+            frame = pd.DataFrame({"SPY": range(100, 100 + len(dates)), "NEW": 50.}, index=dates, dtype=float)
+            frame.loc[frame.index < pd.Timestamp(new_start), "NEW"] = float("nan")
+            frame.loc[dates[-1], "NEW"] = 60.
+            if old_end is not None:
+                frame.loc[frame.index > pd.Timestamp(old_end), "SPY"] = float("nan")
+            return frame.reindex(columns=tickers)
+
+        self.download.side_effect = history
+
+    def _notices(self, kind):
+        return [item.value for item in getattr(self.app, kind) if "0% on" in item.value]
+
+    def test_different_start_dates_warn_and_can_be_aligned(self):
+        new_start = self.start + timedelta(days=20)
+        self._staggered_history(new_start)
+        self.app.session_state["ticker_list"] = ["SPY", "NEW"]
+        self._choose_custom(self.start, self.end, ["SPY", "NEW"])
+        self._assert_no_errors()
+
+        # The default keeps separate baselines, with a visible warning.
+        toggle = self.app.toggle(key="align_start")
+        self.assertFalse(toggle.value)
+        self.assertFalse(toggle.disabled)
+        self.assertEqual(len(self._notices("warning")), 1)
+        self.assertIn(f"{self.start} (SPY); {new_start} (NEW)", self._notices("warning")[0])
+        _, frame = self._chart_data()
+        values = frame.dropna(subset=["Value"]).groupby("Asset")["Value"]
+        self.assertEqual(values.first().to_dict(), {"SPY": 0., "NEW": 0.})
+        self.assertAlmostEqual(values.last()["SPY"], 30.)
+        self.assertEqual(pd.to_datetime(frame["Date"]).min().date(), self.start)
+
+        toggle.set_value(True).run()
+        self._assert_no_errors()
+        self.assertEqual(self._notices("warning"), [])
+        self.assertIn(f"All assets start at 0% on {new_start}", self._notices("caption")[0])
+        _, frame = self._chart_data()
+        values = frame.groupby("Asset")["Value"]
+        self.assertEqual(pd.to_datetime(frame["Date"]).min().date(), new_start)
+        self.assertEqual(values.nth(0).tolist(), [0., 0.])
+        self.assertAlmostEqual(values.last()["SPY"], (130 / 120 - 1) * 100)
+        self.assertAlmostEqual(values.last()["NEW"], 20.)
+
+        # Closing prices are never trimmed or annotated.
+        self.app.radio[0].set_value("Price (USD)").run()
+        self._assert_no_errors()
+        self.assertTrue(self.app.toggle(key="align_start").disabled)
+        self.assertEqual(self._notices("warning") + self._notices("caption"), [])
+        self.assertEqual(pd.to_datetime(self._chart_data()[1]["Date"]).min().date(), self.start)
+
+    def test_start_date_notice_scales_with_the_gap(self):
+        self.app.session_state["ticker_list"] = ["SPY", "NEW"]
+        for days, warnings, captions in ((0, 0, 0), (2, 0, 1), (7, 0, 1), (8, 1, 0)):
+            with self.subTest(days=days):
+                st.cache_data.clear()
+                self._staggered_history(self.start + timedelta(days=days))
+                self._choose_custom(self.start, self.end, ["SPY", "NEW"])
+                self._assert_no_errors()
+                self.assertEqual(len(self._notices("warning")), warnings)
+                self.assertEqual(len(self._notices("caption")), captions)
+
+    def test_alignment_without_overlapping_history_keeps_separate_baselines(self):
+        new_start = self.start + timedelta(days=20)
+        self._staggered_history(new_start, old_end=self.start + timedelta(days=10))
+        self.app.session_state["ticker_list"] = ["SPY", "NEW"]
+        self._choose_custom(self.start, self.end, ["SPY", "NEW"])
+        self.app.toggle(key="align_start").set_value(True).run()
+        self._assert_no_errors()
+        self.assertIn("cannot be aligned", self._notices("warning")[0])
+        _, frame = self._chart_data()
+        self.assertEqual(pd.to_datetime(frame["Date"]).min().date(), self.start)
 
     def test_switching_back_to_a_preset_restores_today_end(self):
         self._choose_custom(self.start, self.end)

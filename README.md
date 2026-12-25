@@ -51,6 +51,8 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
 - Display mixed equity and cryptocurrency calendars on one chart.
 - Show open market sessions and their scheduled closing times in local time.
 - Check current prices every minute and redraw the chart when a reported price changes.
+- See a notice when normalized assets start on different dates, and optionally align
+  them to a common start date.
 - Highlight individual series and sort the Price mode legend by latest value.
 - Read ticker and return labels at line endpoints in normalized mode.
 - Cache historical downloads, ticker validation, and current quotes.
@@ -201,10 +203,19 @@ chart types.
   Today's unfinished daily bar and current quotes are excluded; the latest
   completed average is carried forward to today and across market holidays.
 - Normalized percentage change is the default chart view.
-- Each asset is normalized from its first valid value in the selected range.
+- By default, each asset is normalized from its first valid value in the selected range.
+  When those first dates differ, a notice above the chart lists them, because the
+  returns then cover different periods. It is a warning when the dates are more than
+  seven days apart, and a caption for shorter gaps such as weekends and holidays.
+- **Align to common start date** in **Normalized % Change** mode starts every asset at
+  0% on the first date when all of them have a price, and hides earlier history.
+  Prices carried across weekends and holidays count, but ratios need a paired quote
+  on that date. Extended-hours markers use the same aligned baseline. If no date has
+  a price for every asset, the chart keeps the default baselines and says so.
+  The toggle is off by default and disabled in **Price (USD)** mode.
 - Crypto trades continuously, while other assets follow their market calendars.
-- Requested ranges preserve weekend and holiday starts; each asset begins at its
-  first available observation. MTD (Month to Date) starts on the first of the
+- Requested ranges preserve weekend and holiday starts; unless aligned, each asset
+  begins at its first available observation. MTD (Month to Date) starts on the first of the
   current month; YTD starts on January 1. Both end today.
 - For custom ranges, select **Custom** under **Time Range**, choose the start and
   end dates, and click **Apply dates**. Both dates are included; future dates and

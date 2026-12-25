@@ -47,7 +47,9 @@ from btc_macro.markets import (
 )
 from btc_macro.transforms import (
     calculate_sma,
+    common_start,
     fibonacci_retracements,
+    first_observations,
     igv_signals,
     local_pivots,
     normalize_prices,
@@ -297,6 +299,12 @@ with st.sidebar:
         help="Total return adjusts past prices for splits, dividends and other distributions. "
         "Price return adjusts for splits only. Applies to both chart types, ratios and all overlays.",
     ) == "Total return"
+    align_enabled = st.toggle(
+        "Align to common start date", value=False, key="align_start",
+        disabled=view != "Normalized % Change",
+        help="Start every asset at 0% on the first date when all of them have a price. "
+        "Earlier history is hidden. When off, each asset starts from its own first price in the range.",
+    )
     sma_enabled = st.toggle(
         "Show 200-day SMA", value=False, key="show_sma",
         disabled=view == "Normalized % Change",
@@ -462,13 +470,14 @@ def after_hours_chart_points(
     quotes: dict[str, tuple[datetime, float, float | None]],
     prices: pd.DataFrame,
     normalized: bool,
+    first_date: date,
 ) -> pd.DataFrame:
     rows = []
     for ticker, (timestamp, price, close) in quotes.items():
         if ticker not in prices:
             continue
         local_time = timestamp.astimezone(local_tz)
-        if not start_date <= local_time.date() <= end_date:
+        if not first_date <= local_time.date() <= end_date:
             continue
         observations = prices[ticker].dropna()
         baseline = observations.iloc[0] if not observations.empty else close
@@ -489,14 +498,14 @@ def after_hours_chart_points(
 
 def pre_open_chart_points(
     bars: dict[str, tuple[datetime, float]], prices: pd.DataFrame, normalized: bool,
-    previous_closes: dict[str, float],
+    previous_closes: dict[str, float], first_date: date,
 ) -> pd.DataFrame:
     rows = []
     for ticker, (timestamp, price) in bars.items():
         if ticker not in prices:
             continue
         local_time = timestamp.astimezone(local_tz)
-        if not start_date <= local_time.date() <= end_date:
+        if not first_date <= local_time.date() <= end_date:
             continue
         observations = prices[ticker].dropna()
         baseline = observations.iloc[0] if not observations.empty else price
@@ -545,6 +554,13 @@ def read_today_prices(history_prices: dict[str, float] | None = None) -> dict[st
                 )
                 break
     return {ticker: reported[ticker] for ticker in tickers_key if ticker in reported}
+
+
+def start_date_groups(starts: pd.Series) -> str:
+    """List assets by first date, e.g. 2021-12-27 (SPY, QQQ); 2026-03-02 (NEW)."""
+    return "; ".join(
+        f"{day:%Y-%m-%d} ({', '.join(group.index)})" for day, group in starts.groupby(starts)
+    )
 
 
 # The monitor's initial render precedes the chart. Its timer compares against
@@ -637,6 +653,7 @@ def render_igv_signals():
 
 
 def render_comparison():
+    notice_ph = st.empty()
     chart_ph = st.empty()
     status_ph = st.empty()
 
@@ -685,8 +702,34 @@ def render_comparison():
 
         prices_with_selected = filtered_data.reindex(columns=selected_assets)
         session, bars, previous_closes = pre_open
-        pre_open_points = pre_open_chart_points(bars, prices_with_selected, is_norm, previous_closes)
-        after_hours_points = after_hours_chart_points(after_hours_quotes, prices_with_selected, is_norm)
+
+        def marker_points(prices: pd.DataFrame, first_date: date):
+            return (
+                pre_open_chart_points(bars, prices, is_norm, previous_closes, first_date),
+                after_hours_chart_points(after_hours_quotes, prices, is_norm, first_date),
+            )
+
+        pre_open_points, after_hours_points = marker_points(prices_with_selected, start_date)
+        aligned_start = None
+        if is_norm:
+            observed = prices_with_selected.copy()
+            for points in (after_hours_points, pre_open_points):
+                for point in points.itertuples():
+                    # An extended-hours marker can be an asset's only price in the range.
+                    if prices_with_selected[point.Asset].isna().all():
+                        observed.loc[point.Date, point.Asset] = point.Value
+            observed = observed.sort_index().dropna(axis="columns", how="all")
+            starts = first_observations(observed)
+            starts_differ = starts.nunique() > 1
+            if align_enabled and starts_differ:
+                aligned_start = common_start(observed)
+            if aligned_start is not None:
+                filtered_data = filtered_data.loc[filtered_data.index >= aligned_start]
+                days_back = (end_date - aligned_start.date()).days
+                # Markers share the line's baseline, so rebase them as well.
+                pre_open_points, after_hours_points = marker_points(
+                    filtered_data.reindex(columns=selected_assets), aligned_start.date(),
+                )
         chart_dates = filtered_data.index
         plotted_assets = set(filtered_data.columns)
         for points in (after_hours_points, pre_open_points):
@@ -716,6 +759,24 @@ def render_comparison():
         selected_assets = filtered_data.columns.tolist()
 
         if is_norm:
+            # Written outside the status block, which is cleared once the chart is ready.
+            if aligned_start is not None:
+                notice_ph.caption(
+                    f"All assets start at 0% on {aligned_start:%Y-%m-%d}, the first date with a price "
+                    f"for each of them. First prices in the range: {start_date_groups(starts)}."
+                )
+            elif starts_differ:
+                message = (
+                    "Returns cover different periods because each asset starts at 0% on its own "
+                    f"first date: {start_date_groups(starts)}. "
+                )
+                if align_enabled:
+                    notice_ph.warning(message + "They cannot be aligned because no date has a price for every asset.")
+                else:
+                    message += "Turn on **Align to common start date** in the sidebar to compare the same period."
+                    # Weekends and holidays routinely offset crypto and equities by a few days.
+                    minor = starts.max() - starts.min() <= pd.Timedelta(days=7)
+                    (notice_ph.caption if minor else notice_ph.warning)(message)
             chart_data = normalize_prices(filtered_data)
         else:
             chart_data = filtered_data
