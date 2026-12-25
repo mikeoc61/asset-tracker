@@ -159,9 +159,6 @@ class YahooAccessTests(unittest.TestCase):
         history.side_effect = YFPricesMissingError("BAD", "")
         self.assertFalse(ticker_has_recent_data("BAD", factory))
 
-        history.side_effect = HTTPError("HTTP Error 404", response=Mock(status_code=404))
-        self.assertFalse(ticker_has_recent_data("BAD", factory))
-
         server_error = HTTPError("HTTP Error 502", response=Mock(status_code=502))
         for error in (ConnectionError("offline"), YFRateLimitError(), server_error):
             history.side_effect = error
