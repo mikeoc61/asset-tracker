@@ -1,5 +1,10 @@
 """Friendly picker labels keyed by the symbols used for market-data lookups."""
 
+import re
+
+# Allow common Yahoo formats: BRK.B, BTC-USD, GC=F, ^GSPC, DX-Y.NYB, etc.
+TICKER_RE = re.compile(r"^[A-Z0-9.&\-=\^]+$")
+
 ASSET_NAMES = {
     "SPY": "S&P 500",
     "EFA": "EAFE Markets",
@@ -58,6 +63,21 @@ RATIO_SOURCES = {
 def asset_sources(name: str) -> tuple[str, ...]:
     """Resolve built-in aliases first. Custom ratios already contain Yahoo symbols."""
     return RATIO_SOURCES.get(name) or tuple(name.split("/"))
+
+
+def match_ratio(name: str, existing: list[str]) -> tuple[str, bool]:
+    """Find the picker entry for a ratio and whether it must be inverted.
+
+    The reverse direction or the underlying symbols of a built-in (e.g. GC=F/SI=F)
+    reuse the original entry. An unknown ratio is returned unchanged.
+    """
+    sources = asset_sources(name)
+    for candidate in existing:
+        if "/" in candidate:
+            pair = asset_sources(candidate)
+            if sources == pair or sources == pair[::-1]:
+                return candidate, sources != pair
+    return name, False
 
 
 MAX_ASSET_LABEL_LENGTH = 20
