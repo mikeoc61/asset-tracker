@@ -19,7 +19,6 @@ from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from functools import partial
 import time
-import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
@@ -28,7 +27,9 @@ import streamlit as st
 import tzlocal
 
 from btc_macro.alpaca import SIP_DELAY, latest_session_bars
-from btc_macro.assets import ASSET_NAMES, RATIOS, asset_label, asset_sources, inverse_ratio
+from btc_macro.assets import (
+    ASSET_NAMES, RATIOS, TICKER_RE, asset_label, asset_sources, inverse_ratio, match_ratio,
+)
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, default_pivot_window, range_start, resolve_date_range
 from btc_macro.markets import (
@@ -44,6 +45,10 @@ from btc_macro.markets import (
     recent_equity_closes,
     scheduled_status,
     session_status,
+)
+from btc_macro.share import (
+    BASIS_CODES, MIN_DATE, OVERLAY_CODES, PARAM_NAMES, VIEW_CODES, ChartView,
+    params_to_view, view_to_params,
 )
 from btc_macro.transforms import (
     calculate_sma,
@@ -92,6 +97,7 @@ if isinstance(alpaca_settings, Mapping):
 # --- User Selected Options. Must be valid Ticker Symbol ---
 tickers = list(ASSET_NAMES) + list(RATIOS)
 default_tickers = ["SPY", "IWM", "EFA", "QQQ"]
+MAX_LINK_LOOKUPS = 20  # Each unknown symbol in a shared link needs its own Yahoo request.
 
 # --- Session_State initialization to establish stable defaults ---
 def init_state():
@@ -107,6 +113,8 @@ def init_state():
             ))
     # Include newly added built-ins in existing sessions, retaining custom symbols.
     st.session_state.ticker_list = list(dict.fromkeys(tickers + st.session_state.ticker_list))
+    st.session_state.setdefault("time_range", ChartView.time_range)
+    st.session_state.setdefault("chart_type", ChartView.chart_type)
     st.session_state.setdefault("user_input", "")
     st.session_state.setdefault("custom_asset_names", {})
     st.session_state.setdefault("add_ticker_error", "")
@@ -168,6 +176,79 @@ def remember_asset_name(symbol: str):
     except Unconfirmed:
         pass
 
+
+# --- Restore a shared view from the URL ---
+def restore_assets(names: tuple[str, ...]) -> list[str]:
+    """Select the link's assets and return the ones that could not be used."""
+    known = {leg for name in [*ASSET_NAMES, *RATIOS] for leg in asset_sources(name)}
+    known.update(leg for name in st.session_state.ticker_list for leg in asset_sources(name))
+    checked: dict[str, bool] = {}
+
+    def usable(symbol: str) -> bool:
+        if symbol in known:
+            return True
+        if symbol not in checked:
+            if len(checked) >= MAX_LINK_LOOKUPS:
+                return False
+            try:
+                confirm_ticker(symbol)
+                checked[symbol] = True
+            except (Unconfirmed, RuntimeError):
+                # Neither result is cached, so a reload checks again.
+                checked[symbol] = False
+        return checked[symbol]
+
+    selected, rejected = {}, []
+    for name in names:
+        inverted = False
+        if "/" in name:
+            name, inverted = match_ratio(name, [*st.session_state.ticker_list, *selected])
+        if name in selected:
+            continue
+        if all(usable(symbol) for symbol in asset_sources(name)):
+            selected[name] = inverted
+        else:
+            rejected.append(name)
+
+    for name, inverted in selected.items():
+        if "/" in name:
+            st.session_state[f"invert_{name}"] = inverted
+    st.session_state.ticker_list = list(dict.fromkeys([*st.session_state.ticker_list, *selected]))
+    st.session_state.selected_assets = list(selected) or default_tickers.copy()
+    return rejected
+
+
+def restore_view(params: dict[str, list[str]]):
+    linked, ignored = params_to_view(params, local_today)
+    rejected = restore_assets(linked.assets)
+    st.session_state.time_range = linked.time_range
+    st.session_state.chart_type = linked.chart_type
+    st.session_state.return_basis = linked.return_basis
+    st.session_state.align_start = linked.align_start
+    for key in OVERLAY_CODES.values():
+        st.session_state[key] = key in linked.overlays
+    if linked.time_range == "Custom":
+        st.session_state.custom_date_range = (linked.start, linked.end)
+        st.session_state.custom_start, st.session_state.custom_end = linked.start, linked.end
+    # The slider's key depends on the resolved dates, so it is seeded further down.
+    st.session_state.link_pivot_window = linked.pivot_window
+
+    notes = []
+    if ignored:
+        notes.append(f"Ignored invalid settings in this link: {', '.join(ignored)}.")
+    if rejected:
+        notes.append(f"Could not load from this link: {', '.join(rejected)}. Reload the page to try again.")
+    st.session_state.link_notice = " ".join(notes)
+
+
+def url_params() -> dict[str, list[str]]:
+    return {name: values for name in PARAM_NAMES if (values := st.query_params.get_all(name))}
+
+
+# Restore once per session. Later reruns can carry an outdated URL, so the widgets win.
+if "link_params" not in st.session_state:
+    st.session_state.link_params = url_params()
+    restore_view(st.session_state.link_params)
 
 # Also resolve custom symbols added earlier in this browser session.
 for symbol in st.session_state.ticker_list:
@@ -240,10 +321,6 @@ def get_session_bars(
         return None
 
 
-# Allow common Yahoo formats: BRK.B, BTC-USD, GC=F, ^GSPC, DX-Y.NYB, etc.
-_TICKER_RE = re.compile(r"^[A-Z0-9.&\-=\^]+$")
-
-
 def ticker_error(message: str):
     st.session_state.add_ticker_error = message
     st.session_state.add_ticker_error_expires = time.time() + 3
@@ -257,7 +334,7 @@ def add_ticker():
         return
 
     parts = [part.strip() for part in raw.split("/")]
-    if len(parts) > 2 or not all(_TICKER_RE.fullmatch(part) for part in parts):
+    if len(parts) > 2 or not all(TICKER_RE.fullmatch(part) for part in parts):
         ticker_error("Enter one ticker or two tickers separated by a slash, e.g. MSFT/AAPL.")
         return
 
@@ -266,16 +343,7 @@ def add_ticker():
     is_ratio = len(parts) == 2
     inverted = False
     if is_ratio:
-        # Reuse the original picker entry even when the input uses the reverse
-        # direction or the underlying symbols of a built-in (e.g. GC=F/SI=F).
-        for existing in st.session_state.ticker_list:
-            if "/" not in existing:
-                continue
-            pair = asset_sources(existing)
-            if sources == pair or sources == pair[::-1]:
-                name = existing
-                inverted = sources != pair
-                break
+        name, inverted = match_ratio(name, st.session_state.ticker_list)
 
     if name in st.session_state.selected_assets and (
         not is_ratio or st.session_state.get(f"invert_{name}", False) == inverted
@@ -308,22 +376,26 @@ def add_ticker():
 # --- Create sidebar Widgets ---
 picker_label = partial(asset_label, custom_names=dict(st.session_state.custom_asset_names))
 with st.sidebar:
-    selected_range = st.selectbox("Time Range", options=[*RANGE_OPTIONS, "Custom"])
+    selected_range = st.selectbox("Time Range", options=[*RANGE_OPTIONS, "Custom"], key="time_range")
     custom_start = custom_end = None
     custom_submitted = False
     if selected_range == "Custom":
         saved_start, saved_end = st.session_state.get(
             "custom_date_range", (range_start("1 Month", local_today), local_today),
         )
+        # Seed through session state so that links can set the dates. value=None avoids
+        # Streamlit's warning about a widget with both a default and a stored value.
+        st.session_state.setdefault("custom_start", saved_start)
+        st.session_state.setdefault("custom_end", saved_end)
         with st.form("custom_dates"):
             custom_start = st.date_input(
-                "Start date", value=saved_start,
-                min_value=date(1900, 1, 1), max_value=local_today,
+                "Start date", value=None,
+                min_value=MIN_DATE, max_value=local_today,
                 key="custom_start", format="YYYY-MM-DD",
             )
             custom_end = st.date_input(
-                "End date", value=saved_end,
-                min_value=date(1900, 1, 1), max_value=local_today,
+                "End date", value=None,
+                min_value=MIN_DATE, max_value=local_today,
                 key="custom_end", format="YYYY-MM-DD",
             )
             st.caption("Both dates are included. Historical ranges use closing prices only.")
@@ -355,9 +427,9 @@ with st.sidebar:
     if msg and time.time() < expires:
         st.error(msg)
     st.divider()
-    view = st.radio("Chart Type", ["Price (USD)", "Normalized % Change"], index=1)
+    view = st.radio("Chart Type", list(VIEW_CODES.values()), key="chart_type")
     adjusted = st.radio(
-        "Return Basis", ["Total return", "Price return"], key="return_basis",
+        "Return Basis", list(BASIS_CODES.values()), key="return_basis",
         help="Total return adjusts past prices for splits, dividends and other distributions. "
         "Price return adjusts for splits only. Applies to both chart types, ratios and all overlays.",
     ) == "Total return"
@@ -418,11 +490,16 @@ pivots_enabled = st.sidebar.toggle(
     "Compare daily highs and lows (daily closes for ratios) with the surrounding completed sessions. "
     "Only the latest high and low trendlines extend one month beyond their last pivot.",
 ) and pivots_available
+linked_window = st.session_state.pop("link_pivot_window", None)
 if pivots_available:
     default_window = default_pivot_window((end_date - start_date).days)
+    pivot_key = f"pivot_window_{selected_range}_{start_date}_{end_date}"
+    if linked_window:
+        st.session_state[pivot_key] = linked_window
+    st.session_state.setdefault(pivot_key, default_window)
     pivot_window = st.sidebar.slider(
-        "Pivot sensitivity (sessions per side)", min_value=1, max_value=30, value=default_window,
-        key=f"pivot_window_{selected_range}_{start_date}_{end_date}", disabled=not pivots_enabled,
+        "Pivot sensitivity (sessions per side)", min_value=1, max_value=30,
+        key=pivot_key, disabled=not pivots_enabled,
         help=f"Default for this range is {default_window}. Smaller values catch shorter swings. "
         "Larger values filter out more swings and take longer to confirm.",
     )
@@ -435,6 +512,38 @@ if custom_submitted:
 if not chart_assets:
     st.warning("No assets selected. Choose one or more tickers in the sidebar.")
     st.stop()
+
+
+# --- Keep the URL in step with the chart so it can be bookmarked or shared ---
+def sync_url():
+    view_params = view_to_params(ChartView(
+        assets=tuple(chart_assets),
+        time_range=selected_range,
+        start=start_date,
+        end=end_date,
+        chart_type=view,
+        return_basis=st.session_state.return_basis,
+        align_start=align_enabled,
+        overlays=frozenset(key for key in OVERLAY_CODES.values() if st.session_state.get(key)),
+        pivot_window=pivot_window if pivots_enabled else None,
+    ))
+    # Leave an opened link untouched until the view changes. Rewriting it would add
+    # a history entry that traps the Back button and would drop temporarily invalid tickers.
+    # Streamlit does not rerun on Back, so also correct an address that no longer matches.
+    previous = st.session_state.setdefault("link_view", view_params)
+    if view_params != previous:
+        st.session_state.link_notice = ""
+    if view_params != previous or url_params() != st.session_state.link_params:
+        others = {name: st.query_params.get_all(name) for name in st.query_params if name not in PARAM_NAMES}
+        st.query_params.from_dict(others | view_params)
+        st.session_state.link_params = view_params
+        st.session_state.link_view = view_params
+
+
+sync_url()
+st.sidebar.caption("To share or bookmark this chart, copy the page address.")
+if st.session_state.link_notice:
+    st.warning(st.session_state.link_notice)
 
 
 sources = dict.fromkeys(leg for name in chart_assets for leg in asset_sources(name))

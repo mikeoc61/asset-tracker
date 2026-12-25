@@ -1344,6 +1344,169 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertEqual(self.app.get("arrow_vega_lite_chart"), [])
         self.quotes.assert_not_called()
 
+    def _open_link(self, params):
+        """Open a URL in a new browser session."""
+        self.app = AppTest.from_file(str(APP_PATH))
+        self.app.query_params.update(params)
+        self.app.run(timeout=15)
+        self.assertEqual(list(self.app.exception), [])
+
+    def _assert_default_view(self):
+        self.assertEqual(self.app.multiselect[0].value, ["SPY", "IWM", "EFA", "QQQ"])
+        self.assertEqual(self.app.selectbox[0].value, "1 Week")
+        self.assertEqual(self.app.radio[0].value, "Normalized % Change")
+        self.assertEqual(self.app.radio(key="return_basis").value, "Total return")
+        self.assertFalse(any(toggle.value for toggle in self.app.toggle))
+
+    def test_link_restores_the_same_view_in_a_new_session(self):
+        with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=True), patch(
+            "btc_macro.yahoo.fetch_asset_name", return_value="Microsoft Corporation",
+        ):
+            self._choose_custom(self.start, self.end, ["SPY", "GOLD/SILVER"])
+            self.app.toggle(key="invert_GOLD/SILVER").set_value(True).run()
+            for entry in ("MSFT", "MSFT/BRK.B"):
+                self.app.text_input(key="user_input").set_value(entry).run()
+            self.app.radio[0].set_value("Price (USD)").run()
+            for key in ("show_sma", "show_weekly_sma"):
+                self.app.toggle(key=key).set_value(True).run()
+            self._assert_no_errors()
+            link = dict(self.app.query_params)
+            self.assertEqual(link["asset"], ["SPY", "SILVER/GOLD", "MSFT", "MSFT/BRK.B"])
+            spec, frame = self._chart_data()
+
+            self._open_link(link)
+            self._assert_no_errors()
+            self.assertEqual(list(self.app.warning), [])
+            self.assertEqual(self.app.multiselect[0].value, ["SPY", "GOLD/SILVER", "MSFT", "MSFT/BRK.B"])
+            self.assertIn("Microsoft Corporati…", self.app.multiselect[0].options)
+            self.assertTrue(self.app.toggle(key="invert_GOLD/SILVER").value)
+            self.assertEqual(self.app.date_input(key="custom_start").value, self.start)
+            self.assertEqual(self.app.date_input(key="custom_end").value, self.end)
+            self.assertEqual(self.app.radio[0].value, "Price (USD)")
+            self.assertTrue(self.app.toggle(key="show_sma").value)
+            self.assertTrue(self.app.toggle(key="show_weekly_sma").value)
+            self.assertEqual(self.app.query_params, link)
+            restored_spec, restored = self._chart_data()
+            pd.testing.assert_frame_equal(restored, frame)
+            self.assertEqual(len(restored_spec["layer"]), len(spec["layer"]))
+
+    def test_link_restores_single_ticker_overlays_and_pivot_sensitivity(self):
+        def history(tickers, starting_date, *, ending_date, field="Close", adjusted=True):
+            return pd.DataFrame(100., index=pd.bdate_range(starting_date, ending_date), columns=tickers)
+
+        self.download.side_effect = history
+        self.app.multiselect[0].set_value(["SPY"])
+        self.app.selectbox[0].select("1 Year")
+        self.app.radio[0].set_value("Price (USD)").run()
+        keys = ("show_swing_lows", "show_fibonacci", "show_external_fibonacci", "show_local_pivots")
+        for key in keys:
+            self.app.toggle(key=key).set_value(True)
+        self.app.run()
+        self.app.slider[0].set_value(12).run()
+        self._assert_no_errors()
+        link = dict(self.app.query_params)
+
+        self._open_link(link)
+        self._assert_no_errors()
+        self.assertEqual(self.app.selectbox[0].value, "1 Year")
+        for key in keys:
+            self.assertTrue(self.app.toggle(key=key).value, key)
+        self.assertEqual(self.app.slider[0].value, 12)
+        self.assertEqual(self.app.query_params, link)
+        # The linked sensitivity applies only to the linked range.
+        self.app.selectbox[0].select("5 Years").run()
+        self.assertEqual(self.app.slider[0].value, 20)
+
+    def test_link_restores_return_basis_and_common_start(self):
+        self.app.radio(key="return_basis").set_value("Price return")
+        self.app.toggle(key="align_start").set_value(True).run()
+        self._assert_no_errors()
+        link = dict(self.app.query_params)
+        self.assertEqual((link["basis"], link["align"]), (["price"], ["1"]))
+
+        self._open_link(link)
+        self._assert_no_errors()
+        self.assertEqual(self.app.radio(key="return_basis").value, "Price return")
+        self.assertTrue(self.app.toggle(key="align_start").value)
+        self.assertFalse(self.download.call_args.kwargs["adjusted"])
+        self.assertEqual(self.app.query_params, link)
+
+    def test_link_survives_a_failed_ticker_check(self):
+        with patch("btc_macro.yahoo.ticker_has_recent_data", side_effect=RuntimeError("offline")):
+            self._open_link({"asset": ["MSFT", "SPY"]})
+        self._assert_no_errors()
+        self.assertEqual(self.app.multiselect[0].value, ["SPY"])
+        self.assertIn("MSFT", self.app.warning[0].value)
+
+    def test_plain_address_keeps_defaults_until_the_view_changes(self):
+        self._assert_default_view()
+        self.assertEqual(self.app.query_params, {})
+        self.app.selectbox[0].select("YTD").run()
+        self.assertEqual(self.app.query_params["range"], ["ytd"])
+        self.app.multiselect[0].set_value([]).run()
+        self.assertEqual(self.app.query_params["asset"], ["SPY", "IWM", "EFA", "QQQ"])
+
+    def test_invalid_link_falls_back_to_defaults(self):
+        with patch("btc_macro.yahoo.ticker_has_recent_data") as valid:
+            self._open_link({
+                "asset": ["<b>", "A/B/C", ""], "range": "9y", "view": "pie", "overlay": "nope", "pivot": "99",
+            })
+            valid.assert_not_called()
+        self._assert_no_errors()
+        self._assert_default_view()
+        self.assertEqual(
+            self.app.warning[0].value,
+            "Ignored invalid settings in this link: asset, range, view, overlay, pivot.",
+        )
+        self.app.selectbox[0].select("YTD").run()
+        self.assertEqual(list(self.app.warning), [])
+        self.assertNotIn("overlay", self.app.query_params)
+
+    def test_link_drops_unknown_tickers_and_retries_them_later(self):
+        with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=False) as valid, patch(
+            "btc_macro.yahoo.fetch_asset_name", return_value="Microsoft",
+        ):
+            self._open_link({"asset": ["MSFT", "SPY"], "range": "1m"})
+            self._assert_no_errors()
+            self.assertEqual(self.app.multiselect[0].value, ["SPY"])
+            self.assertEqual(self.app.selectbox[0].value, "1 Month")
+            self.assertIn("Could not load from this link: MSFT.", self.app.warning[0].value)
+            self.assertEqual(self.app.query_params["asset"], ["MSFT", "SPY"])
+
+            valid.return_value = True
+            self._open_link(self.app.query_params)
+            self.assertEqual(self.app.multiselect[0].value, ["MSFT", "SPY"])
+            self.assertEqual(list(self.app.warning), [])
+
+    def test_link_limits_ticker_lookups(self):
+        with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=False) as valid:
+            self._open_link({"asset": [f"BAD{number}" for number in range(50)]})
+            self.assertEqual(valid.call_count, 20)
+        self._assert_default_view()
+
+    def test_widgets_win_over_an_outdated_address(self):
+        self.app.selectbox[0].select("YTD").run()
+        ytd = dict(self.app.query_params)
+
+        # A quick second change can arrive before the browser has the new URL.
+        self.app.query_params = {}
+        self.app.selectbox[0].select("3 Months").run()
+        self.assertEqual(self.app.selectbox[0].value, "3 Months")
+        self.assertEqual(self.app.query_params["range"], ["3m"])
+
+        # Browser Back changes the address but not the widgets.
+        self.app.query_params = ytd
+        self.app.run()
+        self._assert_no_errors()
+        self.assertEqual(self.app.selectbox[0].value, "3 Months")
+        self.assertEqual(self.app.query_params["range"], ["3m"])
+
+    def test_url_updates_keep_unrelated_parameters(self):
+        self._open_link({"utm_source": "mail"})
+        self.app.selectbox[0].select("YTD").run()
+        self.assertEqual(self.app.query_params["utm_source"], ["mail"])
+        self.assertEqual(self.app.query_params["range"], ["ytd"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,10 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   newly added custom tickers. Existing selections are preserved.
 - Built-in choices include Fidelity Growth (FDGRX), Fidelity Bal. (FBAKX),
   Fidelity Semis (FSELX), and 10Y T-Note Yld (^TNX).
+- Share or bookmark a chart by copying the page address. It stores the selected assets
+  (including custom tickers and inverted ratios), time range, chart type,
+  return basis, start-date alignment, overlays and pivot sensitivity. Preset ranges stay relative to the day the link is opened.
+  Custom dates stay fixed. Invalid settings fall back to their defaults with a notice.
 - Choose preset ranges from one week through five years, or custom start/end dates.
 - Display mixed equity and cryptocurrency calendars on one chart.
 - Show open market sessions and their scheduled closing times in local time.
@@ -69,11 +73,13 @@ btc_macro/
   assets.py               Friendly asset names and compact picker labels
   charts.py               Interactive Altair chart construction
   dates.py                Calendar-date range calculations
+  share.py                Shareable-link encoding and validation
   transforms.py           Price preparation and normalization
   yahoo.py                Yahoo Finance access and response handling
 tests/
   test_app.py             Offline Streamlit date-range interaction tests
   test_dates.py           Preset and custom date-range tests
+  test_share.py           Shareable-link parsing tests
   test_charts.py          Chart structure and endpoint-label tests
   test_transforms.py      Data-transformation tests
   test_yahoo.py           Yahoo response and current-price tests
