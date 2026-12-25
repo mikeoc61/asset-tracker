@@ -27,7 +27,7 @@ import streamlit as st
 import tzlocal
 
 from btc_macro.alpaca import SIP_DELAY, latest_session_bars
-from btc_macro.assets import ASSET_NAMES, INVERSE_RATIOS, RATIOS, RATIO_SOURCES, asset_label
+from btc_macro.assets import ASSET_NAMES, RATIOS, asset_label, asset_sources, inverse_ratio
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, default_pivot_window, range_start, resolve_date_range
 from btc_macro.markets import (
@@ -130,7 +130,7 @@ def get_asset_market(symbol: str) -> tuple[str, str | None]:
 
 # Also resolve custom symbols added earlier in this browser session.
 for symbol in st.session_state.ticker_list:
-    if symbol not in RATIOS and symbol not in ASSET_NAMES and symbol not in st.session_state.custom_asset_names:
+    if "/" not in symbol and symbol not in ASSET_NAMES and symbol not in st.session_state.custom_asset_names:
         st.session_state.custom_asset_names[symbol] = get_asset_name(symbol)
 
 # --- Fetch Ticker Price Data ---
@@ -174,55 +174,64 @@ def get_session_bars(
 
 
 # Allow common Yahoo formats: BRK.B, BTC-USD, GC=F, ^GSPC, DX-Y.NYB, etc.
-_TICKER_RE = re.compile(r"^[A-Z0-9.\-=\^]+$")
+_TICKER_RE = re.compile(r"^[A-Z0-9.&\-=\^]+$")
+
+
+def ticker_error(message: str):
+    st.session_state.add_ticker_error = message
+    st.session_state.add_ticker_error_expires = time.time() + 3
+
 
 def add_ticker():
-    """Callback: add a single user-supplied ticker to options + selection."""
-    raw = st.session_state.get("user_input", "")
-    new_ticker = raw.strip().upper()
+    """Validate the entire entry before changing the picker or its direction."""
+    raw = st.session_state.user_input.strip().upper()
     st.session_state.user_input = ""
-
-    if not new_ticker:
+    if not raw:
         return
 
-    # Reject multi-ticker entry (your "TSLA, IBM" case)
-    if any(sep in new_ticker for sep in [",", " ", ";", "\n", "\t"]):
-        st.session_state.add_ticker_error = "Enter exactly ONE ticker (no commas or spaces)."
-        st.session_state.add_ticker_error_expires = time.time() + 2
+    parts = [part.strip() for part in raw.split("/")]
+    if len(parts) > 2 or not all(_TICKER_RE.fullmatch(part) for part in parts):
+        ticker_error("Enter one ticker or two tickers separated by a slash, e.g. MSFT/AAPL.")
         return
 
-    # Reject obviously invalid characters early (before calling yfinance)
-    if not _TICKER_RE.match(new_ticker):
-        st.session_state.add_ticker_error = "Ticker contains invalid characters."
-        st.session_state.add_ticker_error_expires = time.time() + 2
+    name = "/".join(parts)
+    sources = asset_sources(name)
+    is_ratio = len(parts) == 2
+    inverted = False
+    if is_ratio:
+        # Reuse the original picker entry even when the input uses the reverse
+        # direction or the underlying symbols of a built-in (e.g. GC=F/SI=F).
+        for existing in st.session_state.ticker_list:
+            if "/" not in existing:
+                continue
+            pair = asset_sources(existing)
+            if sources == pair or sources == pair[::-1]:
+                name = existing
+                inverted = sources != pair
+                break
+
+    if name in st.session_state.selected_assets and (
+        not is_ratio or st.session_state.get(f"invert_{name}", False) == inverted
+    ):
+        ticker_error(f"{raw} is already selected.")
         return
 
-    # If ticker is already present + already selected, do nothing
-    already_in_list = new_ticker in st.session_state.ticker_list
-    already_selected = new_ticker in st.session_state.get("selected_assets", [])
-    if already_in_list and already_selected:
-        st.session_state.add_ticker_error = f"{new_ticker} is already selected."
-        st.session_state.add_ticker_error_expires = time.time() + 1.5
-        return
+    for symbol in sources:
+        if not is_valid_ticker(symbol):
+            ticker_error(f"Sorry, {symbol} is not a valid ticker.")
+            return
 
-    # Now do your existing validity check and add new ticker if valid
-    if is_valid_ticker(new_ticker):
-        if new_ticker not in ASSET_NAMES:
-            st.session_state.custom_asset_names[new_ticker] = get_asset_name(new_ticker)
-        if new_ticker not in st.session_state.ticker_list:
-            st.session_state.ticker_list.append(new_ticker)
-        if new_ticker not in st.session_state.selected_assets:
-            cur = list(st.session_state.selected_assets)
-            if new_ticker not in cur:
-                cur.append(new_ticker)
-            st.session_state.selected_assets = cur
+    if is_ratio:
+        st.session_state[f"invert_{name}"] = inverted
+    elif name not in ASSET_NAMES:
+        st.session_state.custom_asset_names[name] = get_asset_name(name)
+    if name not in st.session_state.ticker_list:
+        st.session_state.ticker_list.append(name)
+    if name not in st.session_state.selected_assets:
+        st.session_state.selected_assets = [*st.session_state.selected_assets, name]
+    st.session_state.add_ticker_error = ""
+    st.session_state.add_ticker_error_expires = 0.0
 
-        # Clear any prior error
-        st.session_state.add_ticker_error = ""
-        st.session_state.add_ticker_error_expires = 0.0
-    else:
-        st.session_state.add_ticker_error = f"Sorry, {new_ticker} is not a valid ticker."
-        st.session_state.add_ticker_error_expires = time.time() + 2
 
 # --- Create sidebar Widgets ---
 picker_label = partial(asset_label, custom_names=dict(st.session_state.custom_asset_names))
@@ -259,14 +268,15 @@ with st.sidebar:
     )
     chart_assets = []
     for name in st.session_state.selected_assets:
-        if name in RATIOS and st.toggle(
-            f"Invert {name} → {INVERSE_RATIOS[name]}", key=f"invert_{name}",
+        if "/" in name and st.toggle(
+            f"Invert {name} → {inverse_ratio(name)}", key=f"invert_{name}",
             help="Swap the numerator and denominator before computing returns and overlays.",
         ):
-            name = INVERSE_RATIOS[name]
+            name = inverse_ratio(name)
         chart_assets.append(name)
 
-    st.text_input("Add ticker", key="user_input", on_change=add_ticker, placeholder="e.g., TSLA")
+    st.text_input("Add ticker", key="user_input", on_change=add_ticker, placeholder="TSLA or MSFT/AAPL",
+                  help="Enter a Yahoo Finance ticker or divide two tickers with /. The first is the numerator.")
 
     msg = st.session_state.get("add_ticker_error", "")
     expires = st.session_state.get("add_ticker_error_expires", 0.0)
@@ -284,11 +294,7 @@ with st.sidebar:
         disabled=view == "Normalized % Change",
         help="Average of the last available close in each of 200 completed Monday–Sunday weeks.",
     )
-    has_ratios = any(name in RATIOS for name in st.session_state.selected_assets)
-    if has_ratios:
-        st.caption("Closing Price shows raw ratios. Both assets need a quote on the same date. "
-                   "Gold, silver and copper use futures. Ratio trendlines use paired daily closes. "
-                   "Weekly swing lows and Fibonacci levels require a single ordinary ticker.")
+    has_ratios = any("/" in name for name in chart_assets)
     single_price_chart = view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1
     single_ticker = single_price_chart and not has_ratios
     swing_lows_enabled = st.toggle(
@@ -348,7 +354,7 @@ if not chart_assets:
     st.stop()
 
 
-sources = dict.fromkeys(leg for name in chart_assets for leg in RATIO_SOURCES.get(name, (name,)))
+sources = dict.fromkeys(leg for name in chart_assets for leg in asset_sources(name))
 tickers_key = tuple(sorted(sources))
 markets = {}
 for ticker in sources:
@@ -786,6 +792,10 @@ def render_comparison():
     status_ph.empty()
 
     chart_ph.altair_chart(chart, width="stretch")
+    if any("/" in name for name in selected_assets):
+        st.caption("Closing Price shows raw ratios. Both assets need a quote on the same date. "
+                   "Gold, silver and copper use futures. Ratio trendlines use paired daily closes. "
+                   "Weekly swing lows and Fibonacci levels require a single ordinary ticker.")
     if not after_hours_points.empty:
         st.caption("Diamonds show after-hours prices · Alpaca SIP · 15 min delayed")
     if not pre_open_points.empty:

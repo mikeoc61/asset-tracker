@@ -116,12 +116,19 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self._choose_custom(self.start, self.end, ["SOXX/QQQ", "SOXX"])
         self._assert_no_errors()
         self.assertEqual(self.download.call_args.args[0], ["QQQ", "SOXX"])
+        note = "Closing Price shows raw ratios."
+        self.assertFalse(any(c.value.startswith(note) for c in self.app.sidebar.caption))
+        self.assertTrue(any(c.value.startswith(note) for c in self.app.main.caption))
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [0., 50.])
         self.app.radio[0].set_value("Closing Price (USD)").run()
         self._assert_no_errors()
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [.5, .75])
+        self.assertTrue(any(c.value.startswith(note) for c in self.app.main.caption))
+        self.app.multiselect[0].set_value(["SOXX"]).run()
+        self._assert_no_errors()
+        self.assertFalse(any(c.value.startswith(note) for c in self.app.caption))
 
     def test_invert_ratios_independently_in_both_modes(self):
         def history(tickers, starting_date, *, ending_date):
@@ -260,6 +267,57 @@ class CustomDateRangeAppTests(unittest.TestCase):
         distances = self.app.dataframe[0].value.set_index("Ticker")
         self.assertTrue(distances.isna().all().all())
         self.quotes.assert_not_called()
+
+    def test_custom_ratio_add_reverse_and_reselect(self):
+        def history(tickers, starting_date, *, ending_date):
+            values = {"MSFT": [100., 150.], "AAPL": [50., 60.]}
+            return pd.DataFrame({t: values.get(t, [10., 20.]) for t in tickers},
+                                index=pd.to_datetime([self.start, self.end]))
+
+        self.download.side_effect = history
+        with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=True) as valid, patch(
+            "btc_macro.yahoo.fetch_asset_name",
+        ) as names:
+            self._choose_custom(self.start, self.end, ["SPY"])
+            self.app.text_input(key="user_input").set_value(" msft / aapl ").run()
+            self._assert_no_errors()
+            self.assertEqual([call.args[0] for call in valid.call_args_list], ["MSFT", "AAPL"])
+            self.assertEqual(self.app.multiselect[0].value, ["SPY", "MSFT/AAPL"])
+            self.assertEqual(self.download.call_args.args[0], ["AAPL", "MSFT", "SPY"])
+            _, frame = self._chart_data()
+            self.assertEqual(frame.loc[frame.Asset == "MSFT/AAPL", "Value"].tolist(), [0., 25.])
+            self.app.multiselect[0].set_value(["MSFT/AAPL"]).run()
+            self.app.radio[0].set_value("Closing Price (USD)").run()
+            self.app.text_input(key="user_input").set_value("AAPL/MSFT").run()
+            self._assert_no_errors()
+            self.assertTrue(self.app.toggle(key="invert_MSFT/AAPL").value)
+            self.assertNotIn("AAPL/MSFT", self.app.multiselect[0].options)
+            spec, frame = self._chart_data()
+            self.assertEqual(spec["layer"][0]["encoding"]["y"]["title"], "Ratio")
+            self.assertEqual(frame["Value"].tolist(), [.5, .4])
+            self.app.multiselect[0].set_value(["SPY"]).run()
+            self.app.text_input(key="user_input").set_value("MSFT/AAPL").run()
+            self._assert_no_errors()
+            self.assertFalse(self.app.toggle(key="invert_MSFT/AAPL").value)
+            self.assertEqual(self.app.multiselect[0].options.count("MSFT/AAPL"), 1)
+            names.assert_not_called()
+
+    def test_invalid_custom_ratio_does_not_change_picker(self):
+        with patch("btc_macro.yahoo.ticker_has_recent_data", side_effect=lambda t: t != "BAD") as valid:
+            self.app.run()
+            picker = self.app.multiselect[0]
+            for entry in ("MSFT/", "/SPY", "A/B/C", "MSFT,SPY"):
+                self.app.text_input(key="user_input").set_value(entry).run()
+                self.assertTrue(self.app.error)
+            valid.assert_not_called()
+            self.app.text_input(key="user_input").set_value("MSFT/BAD").run()
+            self.assertIn("BAD", self.app.error[0].value)
+            self.assertEqual(self.app.multiselect[0].value, picker.value)
+            self.assertEqual(self.app.multiselect[0].options, picker.options)
+            self.app.text_input(key="user_input").set_value("SI=F/GC=F").run()
+            self._assert_no_errors()
+            self.assertTrue(self.app.toggle(key="invert_GOLD/SILVER").value)
+            self.assertNotIn("SI=F/GC=F", self.app.multiselect[0].options)
 
     def test_custom_ticker_uses_readable_name_and_retains_lookup_symbol(self):
         with patch("btc_macro.yahoo.ticker_has_recent_data", return_value=True), patch(

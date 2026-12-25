@@ -27,7 +27,11 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   positive ratio return in each of those periods. Both flags appear for every chart selection.
 - Compare actual prices or normalized percentage returns.
 - Toggle a matching-color, dashed 200-day SMA for every asset in closing-price mode.
-- Select common assets or add a valid Yahoo Finance ticker.
+- In **Add ticker**, enter a Yahoo Finance symbol or a pair such as `MSFT/AAPL`.
+  The first symbol is divided by the second on dates with both prices. The app
+  validates both symbols and keeps the ratio in the picker for the session.
+  Entering the reverse pair switches the existing ratio's **Invert** toggle.
+  Built-in names such as GOLD/SILVER retain their original futures symbols.
 - Asset picker names (such as Bitcoin and Dollar Index) are capped at 20 characters,
   including spaces and any truncation ellipsis. Edit `btc_macro/assets.py` to customize the name-to-ticker
   mapping. Custom assets use Yahoo Finance's readable name in both selected tags

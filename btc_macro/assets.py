@@ -42,12 +42,23 @@ RATIOS = {
     "SOXX/QQQ": ("SOXX", "QQQ"),
 }
 
+
+def inverse_ratio(name: str) -> str:
+    top, bottom = name.split("/")
+    return f"{bottom}/{top}"
+
+
 # Keep inverse names out of the picker but support them throughout chart calculations.
-INVERSE_RATIOS = {name: "/".join(reversed(name.split("/"))) for name in RATIOS}
 RATIO_SOURCES = {
     **RATIOS,
-    **{INVERSE_RATIOS[name]: (bottom, top) for name, (top, bottom) in RATIOS.items()},
+    **{inverse_ratio(name): (bottom, top) for name, (top, bottom) in RATIOS.items()},
 }
+
+
+def asset_sources(name: str) -> tuple[str, ...]:
+    """Resolve built-in aliases first. Custom ratios already contain Yahoo symbols."""
+    return RATIO_SOURCES.get(name) or tuple(name.split("/"))
+
 
 MAX_ASSET_LABEL_LENGTH = 20
 
