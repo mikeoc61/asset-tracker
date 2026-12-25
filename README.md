@@ -129,13 +129,14 @@ clearing the application cache alone does not necessarily restart the process.
 - **Show 200-week SMA**, directly below the daily toggle, uses the last observed
   close per asset from each of 200 completed Monday–Sunday weeks. Dotted lines
   distinguish the weekly SMA from the dashed daily SMA.
-- **Show local top and bottom trendlines** is available for one ordinary ticker in Closing
+- **Show local top and bottom trendlines** is available for one ticker or ratio in Closing
   Price mode over at least three months, including custom and YTD ranges.
   A daily high must exceed the highs of the five completed sessions on either
-  side. A low must fall below all ten neighboring lows. Red lines connect
-  consecutive highs and green lines connect consecutive lows. Each dashed
-  extension follows the same slope for one calendar month from the second
-  pivot, even beyond the last price. Hover for the confirmation date, five
+  side. A low must fall below all ten neighboring lows. For ratios, both tests
+  use daily closing ratios from dates when both assets have a close. Red lines connect
+  consecutive highs and green lines connect consecutive lows. Only the latest
+  line of each color has a dashed extension. It follows the same slope for one
+  calendar month from the last pivot. Hover for the confirmation date, five
   sessions after the pivot.
 - **Show weekly swing lows** is available for one ticker in Closing Price mode.
   It uses the lowest daily low in each completed Monday–Sunday week. A swing low

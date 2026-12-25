@@ -63,7 +63,7 @@ def calculate_sma(
 def local_pivots(
     lows: pd.Series, highs: pd.Series, today: date, start: pd.Timestamp, through: pd.Timestamp,
 ) -> pd.DataFrame:
-    """Connect consecutive same-kind pivots and project their calendar-time slope."""
+    """Connect consecutive pivots and project only the latest pair of each kind."""
     frames = []
     for kind, series, extreme in (("Top", highs, "max"), ("Bottom", lows, "min")):
         values = series.dropna().sort_index()
@@ -78,7 +78,8 @@ def local_pivots(
         dates = pivots.index.to_series()
         pivots["Previous"] = dates.shift()
         pivots["PreviousValue"] = pivots["Value"].shift()
-        pivots["End"] = dates + pd.DateOffset(months=1)
+        # Only the latest pivot with a predecessor gets a projection.
+        pivots["End"] = dates.iloc[1:].tail(1) + pd.DateOffset(months=1)
         # Use elapsed time so weekends and holidays occupy their chart width.
         factor = (pivots["End"] - dates) / dates.diff()
         pivots["Projected"] = pivots["Value"] + pivots["Value"].diff() * factor

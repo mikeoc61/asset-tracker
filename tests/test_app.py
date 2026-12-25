@@ -123,6 +123,37 @@ class CustomDateRangeAppTests(unittest.TestCase):
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [.5, .75])
 
+    def test_ratio_trendlines_use_paired_closes_only(self):
+        dates = pd.bdate_range("2024-01-01", "2024-04-01")
+
+        def history(tickers, starting_date, *, ending_date):
+            frame = pd.DataFrame({"SOXX": 50., "QQQ": 100.}, index=dates)
+            frame.iloc[[10, 30], 0] = [60., 70.]
+            frame.iloc[[20, 40], 1] = [125., 200.]
+            frame.iloc[12] = [999., float("nan")]
+            return frame
+
+        self.download.side_effect = history
+        self._choose_custom(dates[0].date(), dates[-1].date(), ["SOXX/QQQ"])
+        self.assertTrue(self.app.toggle(key="show_local_pivots").disabled)
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.assertTrue(self.app.toggle(key="show_swing_lows").disabled)
+        self.assertTrue(self.app.toggle(key="show_fibonacci").disabled)
+        toggle = self.app.toggle(key="show_local_pivots")
+        self.assertFalse(toggle.disabled)
+        calls = self.download.call_count
+        toggle.set_value(True).run()
+        self._assert_no_errors()
+        self.assertEqual(self.download.call_count, calls)
+        spec, _ = self._chart_data()
+        proto = self.app.get("arrow_vega_lite_chart")[0].proto
+        name = spec["layer"][-1]["data"]["name"]
+        dataset = next(item for item in proto.datasets if item.name == name)
+        points = ipc.open_stream(io.BytesIO(dataset.data.data)).read_all().to_pandas()
+        self.assertEqual(points["Value"].tolist(), [.6, .4, .7, .25])
+        self.assertEqual(points["Confirmed"].iloc[0], dates[16])
+        self.assertEqual(points["Projected"].count(), 2)
+
     def test_historical_range_is_inclusive_in_both_modes_and_skips_current_quotes(self):
         self.quotes.reset_mock()
 
@@ -294,6 +325,7 @@ class CustomDateRangeAppTests(unittest.TestCase):
         spec, _ = self._chart_data()
         solid, dashed, dots = spec["layer"][-3:]
         self.assertEqual(solid["encoding"]["y2"]["field"], "PreviousValue")
+        self.assertEqual(dashed["transform"], [{"filter": "isValid(datum.Projected)"}])
         self.assertEqual(dashed["encoding"]["y2"]["field"], "Projected")
         self.assertEqual(dashed["encoding"]["x2"]["field"], "End")
         self.assertIn("strokeDash", dashed["mark"])

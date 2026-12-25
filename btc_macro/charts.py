@@ -239,7 +239,8 @@ def build_comparison_chart(
             )
         )
         layers.append(
-            pairs.mark_rule(strokeWidth=1.5, strokeDash=[5, 3], opacity=0.75).encode(
+            pivots.transform_filter("isValid(datum.Projected)")
+            .mark_rule(strokeWidth=1.5, strokeDash=[5, 3], opacity=0.75).encode(
                 x2="End:T", y2="Projected:Q",
                 tooltip=tooltip + [
                     alt.Tooltip("End:T", title="Projection ends", format="%b %d, %Y"),

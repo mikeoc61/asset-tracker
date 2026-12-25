@@ -271,25 +271,25 @@ with st.sidebar:
     has_ratios = any(name in RATIOS for name in st.session_state.selected_assets)
     if has_ratios:
         st.caption("Closing Price shows raw ratios. Both assets need a quote on the same date. "
-                   "Gold, silver and copper use futures. High/low overlays require a single ordinary ticker.")
-    single_price_chart = (
-        view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1 and not has_ratios
-    )
+                   "Gold, silver and copper use futures. Ratio trendlines use paired daily closes. "
+                   "Weekly swing lows and Fibonacci levels require a single ordinary ticker.")
+    single_price_chart = view == "Closing Price (USD)" and len(st.session_state.selected_assets) == 1
+    single_ticker = single_price_chart and not has_ratios
     swing_lows_enabled = st.toggle(
         "Show weekly swing lows", key="show_swing_lows",
-        disabled=not single_price_chart,
+        disabled=not single_ticker,
         help="Available for one ticker in Closing Price mode. Shows up to three weekly lows "
         "confirmed by two higher weekly lows on each side.",
     )
     fibonacci_enabled = st.toggle(
         "Show Fibonacci retracements", key="show_fibonacci",
-        disabled=not single_price_chart,
+        disabled=not single_ticker,
         help="Available for one ticker in Closing Price mode. Measures the most recent move "
         "between a confirmed weekly swing high and low.",
     )
     external_fibonacci_enabled = st.toggle(
         "Show external retracements", key="show_external_fibonacci",
-        disabled=not single_price_chart,
+        disabled=not single_ticker,
         help="Shows the 1.272 and 1.618 levels beyond the original weekly swing.",
     )
     if view == "Normalized % Change":
@@ -309,9 +309,9 @@ pivots_available = single_price_chart and (
 pivots_enabled = st.sidebar.toggle(
     "Show local top and bottom trendlines", key="show_local_pivots",
     disabled=not pivots_available,
-    help="Select one ticker in Closing Price mode and a range of at least three months. "
-    "Daily highs and lows must beat the five completed sessions on each side. "
-    "Lines connect successive highs or lows and project their slope one month forward.",
+    help="Select one ticker or ratio in Closing Price mode and a range of at least three months. "
+    "Compare daily highs and lows (daily closes for ratios) with five completed sessions on each side. "
+    "Only the latest high and low trendlines extend one month beyond their last pivot.",
 ) and pivots_available
 
 if custom_submitted:
@@ -702,9 +702,15 @@ def render_comparison():
                     f"(fewer than 200 {'weekly' if weekly else 'daily'} closes in fetched history): {', '.join(unavailable)}"
                 )
 
+        pivot_inputs = None
+        if pivots_enabled and has_ratios:
+            # Use same-date closes before calendar filling, including pre-range history.
+            closes = data[selected_assets[0]]
+            pivot_inputs = (closes, closes)
+
         daily_lows = None
         show_fibonacci = fibonacci_enabled or external_fibonacci_enabled
-        if single_price_chart and (swing_lows_enabled or show_fibonacci or pivots_enabled):
+        if single_ticker and (swing_lows_enabled or show_fibonacci or pivots_enabled):
             try:
                 daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low")
             except RuntimeError:
@@ -724,13 +730,7 @@ def render_comparison():
                 st.warning("Daily high prices could not be downloaded for the selected overlays.")
             else:
                 if pivots_enabled:
-                    pivots = local_pivots(
-                        daily_lows, daily_highs, local_today, chart_data.index.min(), chart_data.index.max(),
-                    )
-                    if pivots.empty:
-                        st.caption("No confirmed local tops or bottoms in this range.")
-                    else:
-                        overlays["pivot_points"] = pivots
+                    pivot_inputs = (daily_lows, daily_highs)
                 if show_fibonacci:
                     levels = fibonacci_retracements(
                         daily_lows, daily_highs, local_today, chart_data.index.max(),
@@ -742,6 +742,15 @@ def render_comparison():
                         if not fibonacci_enabled:
                             levels = levels.loc[levels["Ratio"] > 1]
                         overlays["fibonacci_levels"] = levels
+
+        if pivot_inputs is not None:
+            pivots = local_pivots(
+                *pivot_inputs, local_today, chart_data.index.min(), chart_data.index.max(),
+            )
+            if pivots.empty:
+                st.caption("No confirmed local tops or bottoms in this range.")
+            else:
+                overlays["pivot_points"] = pivots
 
         chart = build_comparison_chart(
             chart_data, is_norm, days_back,
@@ -769,7 +778,7 @@ def render_comparison():
 
     if "pivot_points" in overlays:
         st.caption("Red lines connect local highs and green lines connect local lows. "
-                   "Dashed lines extend each slope one month from the second pivot. "
+                   "Only the latest line of each color extends one month past its last pivot, shown dashed. "
                    "Pivots are confirmed five sessions later.")
 
     if "swing_lows" in overlays:

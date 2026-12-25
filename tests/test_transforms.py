@@ -29,6 +29,17 @@ class LocalPivotTests(unittest.TestCase):
         self.assertEqual(points.iloc[-1]["End"], pd.Timestamp("2024-02-29"))
         self.assertEqual(points.iloc[-1]["Confirmed"], dates[-1])
 
+    def test_only_latest_pair_of_each_kind_projects(self):
+        dates = pd.date_range("2024-01-01", periods=41)
+        highs = pd.Series(100., index=dates)
+        lows = pd.Series(90., index=dates)
+        highs.iloc[[5, 15, 25]] = [110., 115., 120.]
+        lows.iloc[[10, 20, 30]] = [80., 75., 70.]
+        points = local_pivots(lows, highs, date(2024, 3, 1), dates[0], dates[-1])
+        self.assertEqual(points["PreviousValue"].dropna().tolist(), [110., 80., 115., 75.])
+        for field in ("End", "Projected"):
+            self.assertEqual(points.loc[points[field].notna(), "Date"].tolist(), [dates[25], dates[30]])
+
     def test_ignore_ties_hidden_pivots_and_unconfirmed_extremes(self):
         dates = pd.date_range("2024-01-01", periods=30)
         highs = pd.Series(100., index=dates)
