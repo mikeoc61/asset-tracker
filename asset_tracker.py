@@ -27,7 +27,7 @@ import streamlit as st
 import tzlocal
 
 from btc_macro.alpaca import SIP_DELAY, latest_session_bars
-from btc_macro.assets import ASSET_NAMES, RATIOS, asset_label
+from btc_macro.assets import ASSET_NAMES, INVERSE_RATIOS, RATIOS, RATIO_SOURCES, asset_label
 from btc_macro.charts import build_comparison_chart
 from btc_macro.dates import RANGE_OPTIONS, default_pivot_window, range_start, resolve_date_range
 from btc_macro.markets import (
@@ -257,6 +257,15 @@ with st.sidebar:
         format_func=picker_label,
         key="selected_assets"   # <- lets Streamlit manage and persist selection
     )
+    chart_assets = []
+    for name in st.session_state.selected_assets:
+        if name in RATIOS and st.toggle(
+            f"Invert {name} → {INVERSE_RATIOS[name]}", key=f"invert_{name}",
+            help="Swap the numerator and denominator before computing returns and overlays.",
+        ):
+            name = INVERSE_RATIOS[name]
+        chart_assets.append(name)
+
     st.text_input("Add ticker", key="user_input", on_change=add_ticker, placeholder="e.g., TSLA")
 
     msg = st.session_state.get("add_ticker_error", "")
@@ -334,13 +343,12 @@ if custom_submitted:
     st.session_state.custom_date_range = (start_date, end_date)
 
 # If for some reason user hasn't selected any tickers, warn and stop
-selected_assets = st.session_state.get("selected_assets", [])
-if not selected_assets:
+if not chart_assets:
     st.warning("No assets selected. Choose one or more tickers in the sidebar.")
     st.stop()
 
 
-sources = dict.fromkeys(leg for name in selected_assets for leg in RATIOS.get(name, (name,)))
+sources = dict.fromkeys(leg for name in chart_assets for leg in RATIO_SOURCES.get(name, (name,)))
 tickers_key = tuple(sorted(sources))
 markets = {}
 for ticker in sources:
@@ -348,7 +356,7 @@ for ticker in sources:
     markets.setdefault(market, []).append(ticker)
 mutual_funds = markets.get(MUTUAL_FUNDS, [])
 intraday_tickers = tuple(ticker for ticker in tickers_key if ticker not in mutual_funds)
-extended_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if ticker in selected_assets and not ticker.startswith("^"))
+extended_tickers = tuple(ticker for ticker in markets.get(US_EQUITIES, ()) if ticker in chart_assets and not ticker.startswith("^"))
 alpaca_enabled = bool(extended_tickers and alpaca_key and alpaca_secret)
 
 
@@ -610,7 +618,7 @@ def render_comparison():
     status_ph = st.empty()
 
     with status_ph.status("Fetching market data…", expanded=True) as status:
-        selected_assets = st.session_state.selected_assets.copy()
+        selected_assets = chart_assets.copy()
         is_norm = view == "Normalized % Change"
         show_sma = sma_enabled and not is_norm
         show_weekly_sma = weekly_sma_enabled and not is_norm

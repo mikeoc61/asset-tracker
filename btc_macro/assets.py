@@ -42,6 +42,13 @@ RATIOS = {
     "SOXX/QQQ": ("SOXX", "QQQ"),
 }
 
+# Keep inverse names out of the picker but support them throughout chart calculations.
+INVERSE_RATIOS = {name: "/".join(reversed(name.split("/"))) for name in RATIOS}
+RATIO_SOURCES = {
+    **RATIOS,
+    **{INVERSE_RATIOS[name]: (bottom, top) for name, (top, bottom) in RATIOS.items()},
+}
+
 MAX_ASSET_LABEL_LENGTH = 20
 
 

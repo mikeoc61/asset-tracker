@@ -123,6 +123,37 @@ class CustomDateRangeAppTests(unittest.TestCase):
         _, frame = self._chart_data()
         self.assertEqual(frame.loc[frame.Asset == "SOXX/QQQ", "Value"].tolist(), [.5, .75])
 
+    def test_invert_ratios_independently_in_both_modes(self):
+        def history(tickers, starting_date, *, ending_date):
+            return pd.DataFrame(
+                {"GC=F": [4000., 4000.], "SI=F": [40., 50.], "SPY": [500., 400.]},
+                index=pd.to_datetime([self.start, self.end]),
+            )
+
+        self.download.side_effect = history
+        choices = ["GOLD/SILVER", "GOLD/SPY", "SPY"]
+        self._choose_custom(self.start, self.end, choices)
+        calls = self.download.call_count
+        self.app.toggle(key="invert_GOLD/SILVER").set_value(True).run()
+        self._assert_no_errors()
+        self.assertEqual(self.download.call_count, calls)
+        self.assertEqual(self.app.multiselect[0].value, choices)
+        self.assertNotIn("SILVER/GOLD", self.app.multiselect[0].options)
+        _, frame = self._chart_data()
+        values = frame.groupby("Asset")["Value"].last()
+        self.assertAlmostEqual(values["SILVER/GOLD"], 25.)
+        self.assertAlmostEqual(values["GOLD/SPY"], 25.)
+        self.assertAlmostEqual(values["SPY"], -20.)
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        self.app.toggle(key="invert_GOLD/SPY").set_value(True).run()
+        self._assert_no_errors()
+        _, frame = self._chart_data()
+        self.assertEqual(frame.groupby("Asset")["Value"].last().to_dict(),
+                         {"SILVER/GOLD": .0125, "SPY/GOLD": .1, "SPY": 400.})
+        self.app.toggle(key="invert_GOLD/SILVER").set_value(False).run()
+        _, frame = self._chart_data()
+        self.assertEqual(frame.groupby("Asset")["Value"].last()["GOLD/SILVER"], 80.)
+
     def test_gold_silver_replaces_inverse_ratio_in_picker(self):
         def history(tickers, starting_date, *, ending_date):
             return pd.DataFrame(

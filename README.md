@@ -18,6 +18,9 @@ ETFs, mutual funds, market indexes, commodities, cryptocurrencies, and Treasury 
   mode measures its change from the first paired observation. Ratios use
   matching dates, which can have different market closing times. Metals use
   Yahoo futures quotes. Moving averages use the ratio series itself.
+- Each selected ratio has its own **Invert** toggle below the picker. For example,
+  invert GOLD/SILVER to chart SILVER/GOLD. Both chart modes, moving averages
+  and trendlines use the displayed direction. IGV signals keep their original definitions.
 - Automatically flag IGV relative strength through the latest completed U.S. session
   on or before the selected end date. IGV/SOXX requires strictly rising closing-ratio
   highs and lows across four consecutive five-session periods. IGV/QQQ requires a

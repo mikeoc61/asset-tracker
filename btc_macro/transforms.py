@@ -5,14 +5,14 @@ from typing import Optional, Union
 
 import pandas as pd
 
-from btc_macro.assets import RATIOS
+from btc_macro.assets import RATIO_SOURCES
 
 
 def selected_prices(raw: pd.DataFrame, assets: list[str]) -> pd.DataFrame:
     """Compute ratios from paired observations before any calendar filling."""
     result = raw.reindex(columns=assets).copy()
-    for name in RATIOS.keys() & set(assets):
-        top, bottom = RATIOS[name]
+    for name in RATIO_SOURCES.keys() & set(assets):
+        top, bottom = RATIO_SOURCES[name]
         if top in raw and bottom in raw:
             result[name] = raw[top].div(raw[bottom].where(raw[bottom].ne(0)))
     return result
@@ -168,7 +168,7 @@ def prepare_price_data(
         combined = combined[combined.index < pd.Timestamp(end_date) + pd.Timedelta(days=1)]
     # Carry prices across internal gaps only between observations in the range.
     filtered = combined.loc[:, selected_assets].copy()
-    ordinary = [name for name in selected_assets if name not in RATIOS]
+    ordinary = [name for name in selected_assets if name not in RATIO_SOURCES]
     if ordinary:
         filtered[ordinary] = filtered[ordinary].ffill(limit_area="inside")
     else:
