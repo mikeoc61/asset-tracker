@@ -7,10 +7,35 @@ from pandas.testing import assert_frame_equal
 from btc_macro.transforms import (
     calculate_sma,
     fibonacci_retracements,
+    local_pivots,
     normalize_prices,
     prepare_price_data,
     to_chart_frame,
 )
+
+
+class LocalPivotTests(unittest.TestCase):
+    def test_separate_slopes_use_elapsed_days_and_calendar_months(self):
+        dates = pd.bdate_range("2024-01-01", "2024-02-07")
+        highs = pd.Series(100., index=dates)
+        lows = pd.Series(90., index=dates)
+        highs.loc[["2024-01-17", "2024-01-31"]] = [110., 117.]
+        lows.loc[["2024-01-16", "2024-01-30"]] = [80., 66.]
+        points = local_pivots(lows, highs, date(2024, 2, 8), dates[0], dates[-1])
+        self.assertEqual(points["Kind"].tolist(), ["Bottom", "Top", "Bottom", "Top"])
+        self.assertTrue(points["Projected"].iloc[:2].isna().all())
+        self.assertEqual(points["PreviousValue"].iloc[2:].tolist(), [80., 110.])
+        self.assertEqual(points["Projected"].iloc[2:].tolist(), [36., 131.5])
+        self.assertEqual(points.iloc[-1]["End"], pd.Timestamp("2024-02-29"))
+        self.assertEqual(points.iloc[-1]["Confirmed"], dates[-1])
+
+    def test_ignore_ties_hidden_pivots_and_unconfirmed_extremes(self):
+        dates = pd.date_range("2024-01-01", periods=30)
+        highs = pd.Series(100., index=dates)
+        highs.iloc[[5, 12, 13, 24]] = 110.
+        lows = pd.Series(90., index=dates)
+        for today, through in [(dates[-1].date(), dates[-1]), (date(2024, 2, 1), dates[-2])]:
+            self.assertTrue(local_pivots(lows, highs, today, dates[6], through).empty)
 
 
 class RatioTests(unittest.TestCase):

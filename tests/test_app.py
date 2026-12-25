@@ -274,6 +274,35 @@ class CustomDateRangeAppTests(unittest.TestCase):
         self.assertFalse(any(layer["mark"].get("strokeDash") == [2, 4] for layer in spec["layer"]))
         self.assertEqual(self.download.call_count, calls)
 
+    def test_local_trendlines_require_three_months_and_single_price_view(self):
+        def history(tickers, starting_date, *, ending_date, field="Close"):
+            dates = pd.bdate_range("2024-01-01", "2024-04-01")
+            frame = pd.DataFrame(100., index=dates, columns=tickers)
+            if field == "High":
+                frame.iloc[[10, 30], 0] = [110., 115.]
+            return frame
+
+        self.download.side_effect = history
+        start, end = pd.Timestamp("2024-01-01").date(), pd.Timestamp("2024-04-01").date()
+        self._choose_custom(start, end, ["SPY"])
+        self.assertTrue(self.app.toggle(key="show_local_pivots").disabled)
+        self.app.radio[0].set_value("Closing Price (USD)").run()
+        toggle = self.app.toggle(key="show_local_pivots")
+        self.assertFalse(toggle.disabled)
+        toggle.set_value(True).run()
+        self._assert_no_errors()
+        spec, _ = self._chart_data()
+        solid, dashed, dots = spec["layer"][-3:]
+        self.assertEqual(solid["encoding"]["y2"]["field"], "PreviousValue")
+        self.assertEqual(dashed["encoding"]["y2"]["field"], "Projected")
+        self.assertEqual(dashed["encoding"]["x2"]["field"], "End")
+        self.assertIn("strokeDash", dashed["mark"])
+        self.assertEqual(dots["mark"]["type"], "point")
+        self._choose_custom(start, end - timedelta(days=1))
+        self._assert_no_errors()
+        self.assertTrue(self.app.toggle(key="show_local_pivots").disabled)
+        self.assertEqual(len(self._chart_data()[0]["layer"]), 2)
+
     def test_weekly_swing_lows_use_intraday_lows_and_start_at_confirmation(self):
         def history(tickers, starting_date, *, ending_date, field="Close"):
             if field == "Low":

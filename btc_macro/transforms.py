@@ -60,6 +60,32 @@ def calculate_sma(
     return result.ffill()
 
 
+def local_pivots(
+    lows: pd.Series, highs: pd.Series, today: date, start: pd.Timestamp, through: pd.Timestamp,
+) -> pd.DataFrame:
+    """Connect consecutive same-kind pivots and project their calendar-time slope."""
+    frames = []
+    for kind, series, extreme in (("Top", highs, "max"), ("Bottom", lows, "min")):
+        values = series.dropna().sort_index()
+        values = values.loc[(values.index < pd.Timestamp(today)) & (values.index <= through)]
+        previous = values.shift().rolling(5).agg(extreme)
+        following = values.rolling(5).agg(extreme).shift(-5)
+        compare = values.gt if kind == "Top" else values.lt
+        mask = (values.index >= start) & compare(previous) & compare(following)
+        pivots = values.loc[mask].rename("Value").to_frame()
+        pivots["Kind"] = kind
+        pivots["Confirmed"] = values.index.to_series().shift(-5).loc[mask]
+        dates = pivots.index.to_series()
+        pivots["Previous"] = dates.shift()
+        pivots["PreviousValue"] = pivots["Value"].shift()
+        pivots["End"] = dates + pd.DateOffset(months=1)
+        # Use elapsed time so weekends and holidays occupy their chart width.
+        factor = (pivots["End"] - dates) / dates.diff()
+        pivots["Projected"] = pivots["Value"] + pivots["Value"].diff() * factor
+        frames.append(pivots)
+    return pd.concat(frames).sort_index().rename_axis("Date").reset_index()
+
+
 def _weekly_pivots(
     daily_prices: pd.Series, today: date, through: pd.Timestamp, *, high: bool = False,
 ) -> pd.DataFrame:

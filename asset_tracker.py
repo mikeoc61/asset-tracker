@@ -48,6 +48,7 @@ from btc_macro.transforms import (
     calculate_sma,
     fibonacci_retracements,
     igv_signals,
+    local_pivots,
     normalize_prices,
     selected_prices,
     prepare_price_data,
@@ -301,6 +302,17 @@ try:
 except ValueError as e:
     st.warning(str(e))
     st.stop()
+
+pivots_available = single_price_chart and (
+    pd.Timestamp(start_date) + pd.DateOffset(months=3) <= pd.Timestamp(end_date)
+)
+pivots_enabled = st.sidebar.toggle(
+    "Show local top and bottom trendlines", key="show_local_pivots",
+    disabled=not pivots_available,
+    help="Select one ticker in Closing Price mode and a range of at least three months. "
+    "Daily highs and lows must beat the five completed sessions on each side. "
+    "Lines connect successive highs or lows and project their slope one month forward.",
+) and pivots_available
 
 if custom_submitted:
     # Separate from widget keys, which Streamlit removes while Custom is hidden.
@@ -692,7 +704,7 @@ def render_comparison():
 
         daily_lows = None
         show_fibonacci = fibonacci_enabled or external_fibonacci_enabled
-        if single_price_chart and (swing_lows_enabled or show_fibonacci):
+        if single_price_chart and (swing_lows_enabled or show_fibonacci or pivots_enabled):
             try:
                 daily_lows = get_daily_extreme(selected_assets[0], start_key, end_key, "Low")
             except RuntimeError:
@@ -705,22 +717,31 @@ def render_comparison():
             else:
                 overlays["swing_lows"] = swing_lows
 
-        if daily_lows is not None and show_fibonacci:
+        if daily_lows is not None and (show_fibonacci or pivots_enabled):
             try:
                 daily_highs = get_daily_extreme(selected_assets[0], start_key, end_key, "High")
             except RuntimeError:
-                st.warning("Daily high prices could not be downloaded for Fibonacci retracements.")
+                st.warning("Daily high prices could not be downloaded for the selected overlays.")
             else:
-                levels = fibonacci_retracements(
-                    daily_lows, daily_highs, local_today, chart_data.index.max(),
-                    include_external=external_fibonacci_enabled,
-                )
-                if levels.empty:
-                    st.caption("No confirmed weekly high–low swing is available by the chart’s final date.")
-                else:
-                    if not fibonacci_enabled:
-                        levels = levels.loc[levels["Ratio"] > 1]
-                    overlays["fibonacci_levels"] = levels
+                if pivots_enabled:
+                    pivots = local_pivots(
+                        daily_lows, daily_highs, local_today, chart_data.index.min(), chart_data.index.max(),
+                    )
+                    if pivots.empty:
+                        st.caption("No confirmed local tops or bottoms in this range.")
+                    else:
+                        overlays["pivot_points"] = pivots
+                if show_fibonacci:
+                    levels = fibonacci_retracements(
+                        daily_lows, daily_highs, local_today, chart_data.index.max(),
+                        include_external=external_fibonacci_enabled,
+                    )
+                    if levels.empty:
+                        st.caption("No confirmed weekly high–low swing is available by the chart’s final date.")
+                    else:
+                        if not fibonacci_enabled:
+                            levels = levels.loc[levels["Ratio"] > 1]
+                        overlays["fibonacci_levels"] = levels
 
         chart = build_comparison_chart(
             chart_data, is_norm, days_back,
@@ -745,6 +766,11 @@ def render_comparison():
 
     if show_weekly_sma:
         st.caption("Dotted lines show the 200-week SMA, using closes from completed Monday–Sunday weeks.")
+
+    if "pivot_points" in overlays:
+        st.caption("Red lines connect local highs and green lines connect local lows. "
+                   "Dashed lines extend each slope one month from the second pivot. "
+                   "Pivots are confirmed five sessions later.")
 
     if "swing_lows" in overlays:
         st.caption("Purple lines mark confirmed weekly swing lows from their confirmation dates.")

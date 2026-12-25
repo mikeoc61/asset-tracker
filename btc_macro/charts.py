@@ -77,6 +77,7 @@ def build_comparison_chart(
     pre_open_points: pd.DataFrame | None = None,
     after_hours_points: pd.DataFrame | None = None,
     pre_open_session: str | None = None,
+    pivot_points: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     """Build the interactive comparison chart from already transformed prices."""
     chart_df = to_chart_frame(prices)
@@ -219,6 +220,34 @@ def build_comparison_chart(
                 .add_params(hover)
             )
             layers.append(sma_chart)
+    if single_price_chart and pivot_points is not None and not pivot_points.empty:
+        pivots = alt.Chart(pivot_points).encode(
+            x=alt.X("Date:T", title="Date"),
+            y=y_axis,
+            color=alt.condition(alt.datum.Kind == "Top", alt.value("#e45756"), alt.value("#29a66a")),
+        )
+        tooltip = [
+            alt.Tooltip("Kind:N", title="Local pivot"),
+            alt.Tooltip("Value:Q", title=value_title, format=raw_format),
+            alt.Tooltip("Date:T", title="Pivot date", format="%b %d, %Y"),
+            alt.Tooltip("Confirmed:T", title="Confirmed", format="%b %d, %Y"),
+        ]
+        pairs = pivots.transform_filter("isValid(datum.PreviousValue)")
+        layers.append(
+            pairs.mark_rule(strokeWidth=1.5).encode(
+                x2="Previous:T", y2="PreviousValue:Q", tooltip=tooltip,
+            )
+        )
+        layers.append(
+            pairs.mark_rule(strokeWidth=1.5, strokeDash=[5, 3], opacity=0.75).encode(
+                x2="End:T", y2="Projected:Q",
+                tooltip=tooltip + [
+                    alt.Tooltip("End:T", title="Projection ends", format="%b %d, %Y"),
+                    alt.Tooltip("Projected:Q", title="Projected level", format=raw_format),
+                ],
+            )
+        )
+        layers.append(pivots.mark_point(filled=True, size=36).encode(tooltip=tooltip))
     if single_price_chart and swing_lows is not None and not swing_lows.empty:
         levels = swing_lows.copy()
         levels["Start"] = levels["Confirmed"].clip(lower=prices.index.min())
